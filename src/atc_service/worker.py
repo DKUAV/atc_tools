@@ -565,6 +565,7 @@ def _execute(
                     "preset": job["preset"],
                     "simulated": job["simulated"],
                     "workflow": workflow,
+                    "physical_device": settings.ascend_device if use_npu else None,
                     "phase": phase,
                     "executor_image": image_id,
                     "limit_bytes": settings.max_output_bytes,

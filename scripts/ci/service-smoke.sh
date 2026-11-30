@@ -12,6 +12,7 @@ smoke_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/atc-smoke.XXXXXXXX")
 export ATC_HOST_DATA_DIR="$smoke_dir/data" SSH_CONFIG_DIR="$smoke_dir/ssh"
 export ATC_SMOKE_URL="http://127.0.0.1:${ATC_API_PORT:-8766}"
 export ATC_BROWSER_SECURE_COOKIES=0
+export ATC_RUNTIME="${ATC_RUNTIME:-runc}"
 compose=(docker compose -p "atc-ci-$$" -f "${ATC_COMPOSE_FILE:-deploy/compose.yaml}")
 cleanup() {
     local status=$?

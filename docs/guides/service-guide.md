@@ -23,7 +23,8 @@ Copy `deploy/lab.env.example` to `lab.env` and set `ATC_APP_IMAGE` (a released L
 
 To run locally without Ascend hardware, set the following in `lab.env`:
 
-- `ATC_SIMULATE_COMPILE=1` — enables the hardware-free simulator;
+- `ATC_RUNTIME=runc` — uses the standard Docker runtime on hosts without Ascend Docker Runtime.
+- `ATC_SIMULATE_COMPILE=1` — enables the hardware-free simulator.
 - `ATC_BROWSER_SECURE_COOKIES=0` — allows browser sign-in over local loopback HTTP (`127.0.0.1` only).
 
 Start and stop the service from the repository root:
@@ -105,7 +106,7 @@ For UI specifications, see [Web UI Requirements](../design/web-ui-requirements.m
 The application image ships with CANN pre-installed. To switch from simulation to real Ascend execution, update `lab.env`:
 
 - Set `ATC_SIMULATE_COMPILE=0` and configure `ATC_AMCT_TARGETS` with your validated INT8 targets (e.g. `310B4,910B2`).
-- Set `ATC_RUNTIME=ascend` and `ATC_910B2_DEVICE=<device_id>` to enable 910B2 inference, on-device accuracy comparison, and `msprof` profiling.
+- Set `ATC_RUNTIME=ascend` and provide one or more comma-separated physical IDs in `ASCEND_VISIBLE_DEVICES`. Inference, on-device accuracy comparison, and `msprof` profiling use the first device.
 - Reserve exclusive access to the target NPU during profiling windows, including SSH sessions and other containers.
 
 ### Precision, Quantization, and Profiling Behavior

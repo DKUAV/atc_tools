@@ -6,11 +6,10 @@ services:
     restart: unless-stopped
     mem_limit: ${ATC_MEMORY_BYTES:-8589934592}
     cpus: ${ATC_CPUS:-4}
-    runtime: ${ATC_RUNTIME:-runc}
+    runtime: ${ATC_RUNTIME:-ascend}
     environment:
       SSH_MODE: key-only
-      ASCEND_VISIBLE_DEVICES: ${ATC_910B2_DEVICE:-}
-      ATC_910B2_DEVICE: ${ATC_910B2_DEVICE:-}
+      ASCEND_VISIBLE_DEVICES: ${ASCEND_VISIBLE_DEVICES:-}
       ATC_AMCT_TARGETS: ${ATC_AMCT_TARGETS:-}
       ATC_SIMULATE_COMPILE: ${ATC_SIMULATE_COMPILE:-0}
       ATC_BROWSER_SECURE_COOKIES: ${ATC_BROWSER_SECURE_COOKIES:-1}

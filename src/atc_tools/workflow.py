@@ -183,22 +183,30 @@ def _calibrate(
     return output / "model_deploy_model.onnx"
 
 
-def _vendor_om(model: Path, samples: Path, outputs: Path | None = None) -> list[str]:
+def _vendor_om(
+    model: Path,
+    samples: Path,
+    outputs: Path | None = None,
+    *,
+    physical_device: int | None,
+) -> list[str]:
     """Build the vendor Python command for static OM inference.
 
     Parameters
     ----------
     model
-        OM to execute on logical device zero.
+        OM to execute on the device assigned by the service.
     samples
         Directory containing prepared validation batches.
     outputs
         Optional directory for per-sample inference results.
+    physical_device
+        Host NPU device ID assigned by the worker, if present.
 
     Returns
     -------
     list[str]
-        Argument vector containing only service-selected paths.
+        Argument vector containing service-selected paths and the NPU assignment.
     """
     command = [
         "python3.11",
@@ -209,6 +217,8 @@ def _vendor_om(model: Path, samples: Path, outputs: Path | None = None) -> list[
     ]
     if outputs is not None:
         command.append(str(outputs))
+    if physical_device is not None:
+        command.extend(["--physical-device", str(physical_device)])
     return command
 
 
@@ -259,6 +269,8 @@ def _accuracy(
     simulated: bool,
     destination: Path,
     floating: Path | None = None,
+    *,
+    physical_device: int | None,
 ) -> None:
     """Compare the primary OM with CPU ONNX and, for INT8, a same-device baseline.
 
@@ -280,6 +292,8 @@ def _accuracy(
         Accuracy report path.
     floating
         Previously compiled same-device baseline for INT8.
+    physical_device
+        Host NPU device ID for both the primary and baseline OM.
     """
     int8 = workflow["precision"] == "int8"
     primary = scratch / "primary-outputs"
@@ -294,9 +308,18 @@ def _accuracy(
                 _shape_argument(tensors) if workflow["shapes"] else "",
             )
             subprocess.run(
-                _vendor_om(floating, samples[0].parent, baseline), check=True
+                _vendor_om(
+                    floating,
+                    samples[0].parent,
+                    baseline,
+                    physical_device=physical_device,
+                ),
+                check=True,
             )
-        subprocess.run(_vendor_om(om, samples[0].parent, primary), check=True)
+        subprocess.run(
+            _vendor_om(om, samples[0].parent, primary, physical_device=physical_device),
+            check=True,
+        )
     session_options = ort.SessionOptions()
     session_options.intra_op_num_threads = 1
     session_options.inter_op_num_threads = 1
@@ -510,6 +533,8 @@ def _profile(
     simulated: bool,
     destination: Path,
     limit_bytes: int,
+    *,
+    physical_device: int | None,
 ) -> None:
     """Collect an msprof archive for the primary OM and prepared validation data.
 
@@ -527,10 +552,14 @@ def _profile(
         Downloadable ZIP archive.
     limit_bytes
         Maximum total profiling data bytes to archive.
+    physical_device
+        Host NPU device ID to profile.
     """
     collection_seconds = None
     if not simulated:
-        application = shlex.join(_vendor_om(om, samples[0].parent))
+        application = shlex.join(
+            _vendor_om(om, samples[0].parent, physical_device=physical_device)
+        )
         started = monotonic()
         subprocess.run(
             ["msprof", f"--application={application}", f"--output={scratch}"],
@@ -572,7 +601,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
     inputs, output
         Fixed read-only input and writable output directories.
     request
-        Validated worker protocol including the workflow snapshot.
+        Validated worker protocol including the workflow snapshot and NPU assignment.
     """
     workflow = request["workflow"]
     action, phase = workflow.get("action"), request.get("phase", "all")
@@ -597,6 +626,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
     os.chdir(scratch)
     simulated = bool(request["simulated"])
     limit = request["limit_bytes"]
+    physical_device: int | None = request.get("physical_device")
     states: dict[str, str] = {}
     times: dict[str, dict[str, str]] = {}
 
@@ -723,6 +753,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
                     simulated,
                     output / "profiling.zip",
                     limit,
+                    physical_device=physical_device,
                 ),
             )
             return
@@ -734,7 +765,13 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
                 _cpu_outputs(model, samples, tensors, directory)
             else:
                 subprocess.run(
-                    _vendor_om(primary, samples[0].parent, directory), check=True
+                    _vendor_om(
+                        primary,
+                        samples[0].parent,
+                        directory,
+                        physical_device=physical_device,
+                    ),
+                    check=True,
                 )
             pack_results(directory, output / "tensors.zip", simulated, limit)
 
@@ -861,6 +898,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
                         inputs / "baseline.om"
                         if (inputs / "baseline.om").is_file()
                         else None,
+                        physical_device=physical_device,
                     ),
                 )
             else:
@@ -873,6 +911,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
                         simulated,
                         output / "profiling.zip",
                         limit,
+                        physical_device=physical_device,
                     ),
                 )
         except TOOL_ERRORS as error:

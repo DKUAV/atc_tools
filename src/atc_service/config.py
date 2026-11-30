@@ -37,7 +37,19 @@ class Settings:
         -------
         Settings
             Service, storage, and task limits.
+
+        Raises
+        ------
+        ValueError
+            An environment setting is invalid.
         """
+        visible = os.environ.get("ASCEND_VISIBLE_DEVICES", "").strip()
+        devices = [item.strip() for item in visible.split(",")] if visible else []
+        if any(not (item.isascii() and item.isdecimal()) for item in devices):
+            raise ValueError(
+                "ASCEND_VISIBLE_DEVICES must be empty or a comma-separated list "
+                "of physical NPU IDs."
+            )
         return cls(
             data_dir=Path(os.environ.get("ATC_DATA_DIR", "/data")),
             runtime=runtime_identity(),
@@ -61,9 +73,7 @@ class Settings:
             amct_targets=tuple(
                 filter(None, os.environ.get("ATC_AMCT_TARGETS", "").split(","))
             ),
-            ascend_device=int(device)
-            if (device := os.environ.get("ATC_910B2_DEVICE"))
-            else None,
+            ascend_device=int(devices[0]) if devices else None,
             cpu_slots=int(os.environ.get("ATC_CPU_SLOTS", 2)),
             compile_slots=int(os.environ.get("ATC_COMPILE_SLOTS", 1)),
             scratch_bytes=int(os.environ.get("ATC_SCRATCH_BYTES", 4 * 1024**3)),
@@ -80,7 +90,7 @@ class Settings:
         if not set(self.amct_targets) <= {"310B4", "910B2"}:
             raise ValueError("ATC_AMCT_TARGETS may contain 310B4 and 910B2.")
         if self.ascend_device is not None and self.ascend_device < 0:
-            raise ValueError("ATC_910B2_DEVICE must be nonnegative.")
+            raise ValueError("The physical NPU device ID must be nonnegative.")
         if (
             min(
                 self.max_upload_bytes,

@@ -58,8 +58,8 @@ cp lab.env.example lab.env
 | `ATC_SSH_PORT` | `2222` | SSH 宿主机端口（映射到容器 `22`）。 |
 | `ATC_BROWSER_SECURE_COOKIES` | `1` | 是否启用安全 Cookie。生产/内网请通过 HTTPS 反向代理访问并保持 `1`；仅本机回环 HTTP 测试时可设为 `0`。 |
 | `ATC_BROWSER_SESSION_SECONDS` | `43200` | 浏览器登录会话有效期（秒），默认 12 小时。 |
-| `ATC_RUNTIME` | `runc` | 容器运行时。启用 910B2 设备推理与性能分析时设为 `ascend`。 |
-| `ATC_910B2_DEVICE` | 空 | 分配给容器的 910B2 物理设备 ID（同时透传给 `ASCEND_VISIBLE_DEVICES`）。 |
+| `ATC_RUNTIME` | `ascend` | 容器运行时。未安装 Ascend Docker Runtime 的主机可设为 `runc`，用于编译或模拟。 |
+| `ASCEND_VISIBLE_DEVICES` | 空 | 填写一个 910B2 物理设备 ID，或以逗号分隔的列表，例如 `5,3`。任务使用第一个 ID。只做转换时留空。 |
 | `ATC_AMCT_TARGETS` | 空 | 已完成验证的 INT8 目标芯片列表，逗号分隔（`lab.env.example` 示例为 `310B4,910B2`）。 |
 | `ATC_SIMULATE_COMPILE` | `0` | 设为 `1` 开启无昇腾硬件的模拟模式；真实部署保持 `0`。 |
 | `ATC_CPUS` | `4` | 容器可用 CPU 核数上限（`cpus`）。 |
@@ -87,7 +87,30 @@ docker compose --env-file lab.env exec app atc_service set-browser-password lab-
 docker compose --env-file lab.env exec -T app atc_service issue-token lab-user
 ```
 
+### 2.4 从远程机器访问工作台
+
+如果反向代理与服务部署在同一台机器上，保持 `ATC_API_BIND=127.0.0.1`。在代理上配置客户端信任的 HTTPS 证书，并将工作台整个站点转发到 `http://127.0.0.1:8766`（端口以 `ATC_API_PORT` 为准）。保持 `ATC_BROWSER_SECURE_COOKIES=1`，从远程浏览器打开 HTTPS 地址。
+
+在默认 Cookie 设置下，通过 `http://<服务器IP>:8766` 可以打开登录页，密码校验也可能通过，但浏览器可能拒收带 `Secure` 的会话 Cookie。通过 SSH 隧道访问时，浏览器打开的是本机回环地址，会按受信任来源处理。
+
 ## 3. 性能采集验收（Profiling）
+
+默认部署可以离线编译 910B2 OM。要启用精度对比和性能采集，请先在宿主机运行 `npu-smi info` 确认分配的 910B2 设备，确认 Docker 已注册 `ascend` 容器运行时，再在 `lab.env` 中设置以下值：
+
+```dotenv
+ATC_SIMULATE_COMPILE=0
+ATC_RUNTIME=ascend
+ASCEND_VISIBLE_DEVICES=0
+```
+
+将 `0` 替换为实际分配的物理设备 ID，或以逗号分隔的列表。以 `5,3` 为例，Docker 会暴露两张卡，推理、精度对比和性能采集均使用物理设备 `5`。任务日志会记录物理 ID 及其对应的 CANN 设备 ID。等待正在运行的任务完成后，应用配置并检查服务状态。
+
+```bash
+docker compose --env-file lab.env up -d --no-build --pull never --wait
+curl -sS "http://127.0.0.1:8766/readyz"
+```
+
+健康检查的端口以 `ATC_API_PORT` 为准。预期 `checks.device` 和 `checks.msprof` 均为 `true`。如果字段缺失，检查设备配置和调度器是否已上报状态。如果字段为 `false`，分别检查容器设备节点和 `msprof` 是否可见。刷新工作台后选择 **910B2**，勾选 **精度对比** 或 **msprof 性能采集** 并上传验证集，确认所选阶段生成 `accuracy.json` 或 `profiling.zip`。
 
 进行 910B2 性能采集（`msprof`）前，请确认以下环境隔离要求：
 
@@ -108,7 +131,7 @@ docker compose --env-file lab.env exec -T app atc_service issue-token lab-user
 
 每次应用镜像构建都会跟踪 `deploy/base-image.txt` 中的 `ascend-atc` 基础镜像通道。CI 会解析当前通道一次，并将实际使用的基础镜像记录在应用容器的 `ATC_BASE_IMAGE` 环境变量以及发布回执的 `base-image` 文件中。
 
-离线升级时，导入新测试通过的应用镜像，更新 `lab.env` 中的 `ATC_APP_IMAGE`，沿用原有的数据目录和 SSH 挂载重建容器即可。
+离线升级时，导入新测试通过的镜像并使用该离线包中的部署文件。更新 `lab.env` 中的 `ATC_APP_IMAGE`。如果部署使用 910B2，把已分配的物理设备 ID 填入 `ASCEND_VISIBLE_DEVICES`。沿用原有的数据目录和 SSH 挂载重建容器。
 
 > **从旧版独立 `atc-service` 迁移注意**：首次升级必须直接部署新镜像，确保容器启动入口切换到新的 `atc_service` 命令；完成此次切换后，后续的 wheel 补丁验证才可使用下文的热更新步骤。
 

@@ -53,7 +53,9 @@ async function api(path, options = {}) {
     if (response.status === 401 && path !== "/login" && activeSession && session === activeSession) {
       signInView("会话已结束，请重新登录。");
     }
-    throw new Error(typeof body.detail === "string" ? body.detail : `请求失败 (${response.status})`);
+    const error = new Error(typeof body.detail === "string" ? body.detail : `请求失败 (${response.status})`);
+    error.status = response.status;
+    throw error;
   }
   if (response.status === 204) return undefined;
   return response.json();
@@ -143,6 +145,7 @@ function refreshStart() {
   $("capability-note").hidden = !options.preset?.simulated;
   $("model-loading").hidden = !model || model.ready || model.failed;
   $("checks").hidden = !options.preset?.checks;
+  $("checks-unavailable").hidden = options.preset?.target !== "910B2" || options.preset.checks;
   dataset.calibration.show(options.calibration, inputs);
   dataset.validation.show(options.validation, inputs);
   $("preparation").hidden = !options.calibration && !options.validation;
@@ -494,15 +497,23 @@ $("login-form").addEventListener("submit", async (event) => {
   const button = form.querySelector("button");
   if (button.disabled) return;
   button.disabled = true;
+  let loginAccepted = false;
   try {
     await api("/login", {
       method: "POST", headers: { "Content-Type": "application/json", "X-ATC-Login": "1" },
       body: JSON.stringify({ username: form.elements.username.value.trim(), password: form.elements.password.value }),
     });
+    loginAccepted = true;
     form.reset();
     await enter(await api("/session"));
   } catch (error) {
-    message(error.message);
+    if (loginAccepted && !session && error.status === 401) {
+      message(window.isSecureContext
+        ? "登录后未能建立会话，请检查浏览器是否允许此站点使用 Cookie。"
+        : "登录后未能建立会话。直接访问服务器请使用 HTTPS，也可通过 SSH 隧道访问本机地址。");
+    } else {
+      message(error.message);
+    }
   } finally {
     form.elements.password.value = "";
     button.disabled = false;

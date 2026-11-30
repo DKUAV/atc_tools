@@ -233,8 +233,8 @@ In addition to the `atc_tools` CLI, this repository provides a containerized `at
 
 Copy [deploy/lab.env.example](deploy/lab.env.example) to `lab.env` and set `ATC_APP_IMAGE`, `ATC_HOST_DATA_DIR`, and `SSH_CONFIG_DIR` (a root-owned directory containing a nonempty `authorized_keys`).
 
-- **Local simulation mode**: Set `ATC_SIMULATE_COMPILE=1` in `lab.env` (no Ascend hardware required); set `ATC_BROWSER_SECURE_COOKIES=0` for local loopback HTTP testing.
-- **Real Ascend environment**: Keep `ATC_SIMULATE_COMPILE=0`, set `ATC_AMCT_TARGETS` for validated INT8 targets, and set `ATC_RUNTIME=ascend` plus `ATC_910B2_DEVICE` to enable 910B2 inference and profiling. [Enabling Real Ascend Toolchains](docs/guides/service-guide.md#enabling-real-ascend-toolchains)
+- **Local simulation mode**: Set `ATC_RUNTIME=runc` and `ATC_SIMULATE_COMPILE=1` in `lab.env`. Set `ATC_BROWSER_SECURE_COOKIES=0` for local loopback HTTP testing.
+- **Real Ascend environment**: Use the default `ATC_RUNTIME=ascend`, keep `ATC_SIMULATE_COMPILE=0`, and set `ATC_AMCT_TARGETS` for validated INT8 targets. Set `ASCEND_VISIBLE_DEVICES` to enable 910B2 inference and profiling. [Enabling Real Ascend Toolchains](docs/guides/service-guide.md#enabling-real-ascend-toolchains)
 
 ```bash
 # Start the service (--wait blocks until /readyz healthcheck passes)

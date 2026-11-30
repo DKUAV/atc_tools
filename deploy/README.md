@@ -58,8 +58,8 @@ All environment variables supported by `compose.yaml` are listed below (items ma
 | `ATC_SSH_PORT` | `2222` | Host port mapped to container port `22`. |
 | `ATC_BROWSER_SECURE_COOKIES` | `1` | Enable HTTPS-only session cookies. Keep `1` behind an HTTPS reverse proxy; set `0` only for local loopback HTTP testing. |
 | `ATC_BROWSER_SESSION_SECONDS` | `43200` | Browser session lifetime in seconds (default 12 hours). |
-| `ATC_RUNTIME` | `runc` | Container runtime. Set to `ascend` to enable 910B2 inference and profiling. |
-| `ATC_910B2_DEVICE` | *(empty)* | Assigned physical 910B2 device ID (also passed to `ASCEND_VISIBLE_DEVICES`). |
+| `ATC_RUNTIME` | `ascend` | Container runtime. Set to `runc` on hosts without Ascend Docker Runtime for compilation or simulation. |
+| `ASCEND_VISIBLE_DEVICES` | *(empty)* | One physical 910B2 device ID or a comma-separated list, such as `5,3`. Tasks use the first ID. Leave empty for compilation without NPU execution. |
 | `ATC_AMCT_TARGETS` | *(empty)* | Comma-separated list of validated INT8 targets (e.g. `310B4,910B2` in `lab.env.example`). |
 | `ATC_SIMULATE_COMPILE` | `0` | Set `1` to enable hardware-free simulation mode; keep `0` in production. |
 | `ATC_CPUS` | `4` | Container CPU core limit (`cpus`). |
@@ -87,7 +87,30 @@ docker compose --env-file lab.env exec app atc_service set-browser-password lab-
 docker compose --env-file lab.env exec -T app atc_service issue-token lab-user
 ```
 
+### 2.4 Access the workbench from another machine
+
+Keep `ATC_API_BIND=127.0.0.1` for a reverse proxy on the service host. Terminate HTTPS at the proxy with a certificate trusted by the client, and forward the workbench site to `http://127.0.0.1:8766` (or the configured `ATC_API_PORT`). Keep `ATC_BROWSER_SECURE_COOKIES=1` and open the HTTPS URL in the browser.
+
+With the default cookie settings, opening `http://<server-ip>:8766` can show the login page and accept the password, but the browser may reject the Secure session cookie. A local address reached through SSH port forwarding can behave differently because browsers treat loopback as a trusted origin.
+
 ## 3. Profiling Acceptance
+
+The default deployment can compile a 910B2 OM without a device. To enable accuracy comparison and profiling, run `npu-smi info` on the host to identify the assigned 910B2, confirm the `ascend` Docker runtime is registered, and set these values in `lab.env`:
+
+```dotenv
+ATC_SIMULATE_COMPILE=0
+ATC_RUNTIME=ascend
+ASCEND_VISIBLE_DEVICES=0
+```
+
+Replace `0` with the assigned physical device ID or a comma-separated list. For `5,3`, Docker exposes both devices, and inference, accuracy comparison, and profiling run on physical device `5`. The task log reports the physical ID and its CANN device ID. Apply the configuration after active jobs finish.
+
+```bash
+docker compose --env-file lab.env up -d --no-build --pull never --wait
+curl -sS "http://127.0.0.1:8766/readyz"
+```
+
+Use the configured API port in the health check. Expect `checks.device` and `checks.msprof` to be `true`. Missing keys indicate a device was not configured or the worker has not reported yet. A `false` value means the worker could not see a device node or find `msprof`, respectively. After refreshing the workbench, select **910B2** and enable **Accuracy comparison** or **msprof profiling**. Upload the validation dataset and confirm the requested stage produces `accuracy.json` or `profiling.zip`.
 
 Before running 910B2 profiling (`msprof`), observe the following isolation rules:
 
@@ -108,7 +131,7 @@ Recommended acceptance checks:
 
 Each application build follows the `ascend-atc` base image channel in `deploy/base-image.txt`. CI resolves the channel once and records the exact base image in the container's `ATC_BASE_IMAGE` environment variable and the release receipt's `base-image` file.
 
-To upgrade offline, import the newly tested application image, update `ATC_APP_IMAGE` in `lab.env`, and recreate the container with the existing data directory and SSH mounts.
+To upgrade offline, import the newly tested image and use the deployment files from its bundle. Update `ATC_APP_IMAGE` in `lab.env` and enter the assigned physical ID in `ASCEND_VISIBLE_DEVICES` if the deployment uses a 910B2. Recreate the container with the existing data directory and SSH mounts.
 
 > **Upgrading from legacy standalone `atc-service`**: The first upgrade must deploy the new image so the container entrypoint switches to the `atc_service` command. Subsequent wheel patch verifications can use the hot-install procedure below.
 

@@ -23,7 +23,8 @@ ATC Tools Service 提供浏览器工作台（Web Workbench）和基于 Bearer To
 
 在无昇腾硬件的机器上本地体验时，在 `lab.env` 中设置：
 
-- `ATC_SIMULATE_COMPILE=1` — 开启无硬件模拟模式；
+- `ATC_RUNTIME=runc` 用于未安装 Ascend Docker Runtime 的主机。
+- `ATC_SIMULATE_COMPILE=1` 开启无硬件模拟模式。
 - `ATC_BROWSER_SECURE_COOKIES=0` — 允许通过本机回环 HTTP（仅限 `127.0.0.1`）登录工作台。
 
 在仓库根目录启停服务：
@@ -105,7 +106,7 @@ PY
 应用镜像已内置 CANN。从模拟模式切换到真实昇腾环境时，按需调整 `lab.env`：
 
 - 设置 `ATC_SIMULATE_COMPILE=0`，并将 `ATC_AMCT_TARGETS` 配置为已完成验证的 INT8 目标芯片（例如 `310B4,910B2`）；
-- 如需在 910B2 上执行设备推理、精度对比与 `msprof` 性能采集，设置 `ATC_RUNTIME=ascend` 和 `ATC_910B2_DEVICE=<设备ID>`；
+- 如需在 910B2 上执行设备推理、精度对比和 `msprof` 性能采集，设置 `ATC_RUNTIME=ascend`，并将一个或多个以逗号分隔的物理设备 ID 填入 `ASCEND_VISIBLE_DEVICES`。三项任务均使用列表中的第一张卡。
 - 性能采集期间需为目标 NPU 预留独占窗口，避免 SSH 用户或其他容器同时占用设备。
 
 ### 精度模式、量化与性能分析说明

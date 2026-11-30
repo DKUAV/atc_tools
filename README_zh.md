@@ -235,8 +235,8 @@ bash scripts/compile.sh --model work/model.onnx --soc "$TARGET_SOC" \
 
 复制 [deploy/lab.env.example](deploy/lab.env.example) 为 `lab.env`，按环境填写 `ATC_APP_IMAGE`、`ATC_HOST_DATA_DIR` 和 `SSH_CONFIG_DIR`（包含非空 `authorized_keys` 的 root 专用目录）。
 
-- **本地模拟体验**：在 `lab.env` 中设置 `ATC_SIMULATE_COMPILE=1`（无需昇腾硬件），本机 HTTP 浏览器测试设置 `ATC_BROWSER_SECURE_COOKIES=0`。
-- **真实昇腾环境**：保持 `ATC_SIMULATE_COMPILE=0`，按已验证目标配置 `ATC_AMCT_TARGETS`；启用 910B2 设备推理与性能分析需设置 `ATC_RUNTIME=ascend` 和 `ATC_910B2_DEVICE`。 [接入真实昇腾工具链](docs/guides/service-guide_zh.md#接入真实昇腾工具链)
+- **本地模拟体验**：在 `lab.env` 中设置 `ATC_RUNTIME=runc` 和 `ATC_SIMULATE_COMPILE=1`。本机 HTTP 浏览器测试设置 `ATC_BROWSER_SECURE_COOKIES=0`。
+- **真实昇腾环境**：使用默认的 `ATC_RUNTIME=ascend`，保持 `ATC_SIMULATE_COMPILE=0`，并按已验证目标配置 `ATC_AMCT_TARGETS`。启用 910B2 设备推理与性能分析时，填写 `ASCEND_VISIBLE_DEVICES`。 [接入真实昇腾工具链](docs/guides/service-guide_zh.md#接入真实昇腾工具链)
 
 ```bash
 # 启动服务（--wait 会等待容器通过 /readyz 健康检查）

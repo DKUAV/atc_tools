@@ -3,14 +3,59 @@
 from __future__ import annotations
 
 import argparse
+from ctypes import CDLL, POINTER, c_int32, pointer
 from pathlib import Path
 
 from atc_tools.inference.ais_bench import create_session, describe_inputs
 from atc_tools.model.tensor_io import load_tensor, save_outputs
 
 
+def _user_device_id(physical_id: int) -> int:
+    """Map a physical NPU ID to the device ID expected by AIS Bench.
+
+    Parameters
+    ----------
+    physical_id
+        Host device ID assigned to the workflow.
+
+    Returns
+    -------
+    int
+        CANN user device ID in the inference process.
+
+    Raises
+    ------
+    ValueError
+        The physical ID is outside the range of the CANN API.
+    RuntimeError
+        The CANN library cannot map the selected physical device.
+
+    Notes
+    -----
+    The CANN 8.5 API returns the user device ID despite its historical name.
+    """
+    if not 0 <= physical_id < 2**31:
+        raise ValueError("The physical NPU ID is outside the CANN device ID range.")
+    try:
+        lookup = CDLL("libascendcl.so").aclrtGetLogicDevIdByPhyDevId
+    except (AttributeError, OSError) as error:
+        raise RuntimeError(
+            f"Cannot load the CANN device mapping API: {error}"
+        ) from error
+    lookup.argtypes = [c_int32, POINTER(c_int32)]
+    lookup.restype = c_int32
+    device = c_int32(-1)
+    status = lookup(physical_id, pointer(device))
+    if status != 0 or device.value < 0:
+        raise RuntimeError(
+            f"Cannot map physical NPU {physical_id} to a CANN device ID "
+            f"(ACL status {status})."
+        )
+    return device.value
+
+
 def main() -> int:
-    """Run all prepared samples on the single visible NPU.
+    """Run all prepared samples on the assigned NPU.
 
     Returns
     -------
@@ -21,13 +66,23 @@ def main() -> int:
     ------
     ValueError
         Prepared inputs or OM outputs do not match the runtime metadata.
+    RuntimeError
+        The assigned NPU cannot be mapped or opened.
     """
     parser = argparse.ArgumentParser()
     parser.add_argument("model", type=Path)
     parser.add_argument("samples", type=Path)
     parser.add_argument("outputs", type=Path, nargs="?")
+    parser.add_argument("--physical-device", type=int)
     args = parser.parse_args()
-    session = create_session(args.model, 0)
+    device = 0
+    if args.physical_device is not None:
+        device = _user_device_id(args.physical_device)
+        print(
+            f"Using physical NPU {args.physical_device} (CANN device {device}).",
+            flush=True,
+        )
+    session = create_session(args.model, device)
     try:
         tensors = describe_inputs(session)
         names = [desc.name for desc in session.get_outputs()]
