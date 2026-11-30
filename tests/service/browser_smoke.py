@@ -176,9 +176,12 @@ def main() -> None:
     same_account.call(f"/web/api/files/{artifact}", 404)
     detail = json.loads(same_account.call(f"/web/api/tasks/{job['id']}"))
     assert detail["state"] == "succeeded" and not detail["outputs"]
-    assert b"Simulating Ascend310B4" in same_account.call(
-        f"/web/api/tasks/{job['id']}/logs"
-    )
+    assert detail["stage_times"]["inspect"] == {
+        "started_at": inspection["started_at"],
+        "finished_at": inspection["finished_at"],
+    }
+    log = json.loads(same_account.call(f"/web/api/tasks/{job['id']}/logs"))
+    assert "Simulating Ascend310B4" in log["text"] and not log["has_more"]
     assert any(
         row["id"] == job["id"]
         for row in json.loads(same_account.call("/web/api/tasks"))

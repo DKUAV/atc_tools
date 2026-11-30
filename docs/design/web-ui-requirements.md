@@ -4,9 +4,9 @@ The laboratory Web UI takes a user from a local ONNX file to a downloadable OM t
 
 ## Task pages
 
-- **My tasks** shows the authenticated user's task history and gives them a clear entry point to start a conversion. Each row shows the model name, target, preset, and current status.
+- **History** stays in the left sidebar on wide screens and highlights the selected task. The sidebar collapses to give the workbench more room. Each row shows the model name, target, preset, and current status. The workbench uses the available viewport width.
 - **New conversion** keeps the model upload, configuration, and execution plan on one page. Upload and inspect the model, select a target and preset, supply the required inputs, and review the plan before pressing **Start**.
-- **Task detail** shows stage status, incremental logs, and artifacts. Each step has a status icon and text. Pending, running, and completed stages use a circle, a spinner, and a check mark respectively. Failed and cancelled stages show the outcome and reason.
+- **Task detail** shows stage status and artifacts alongside the conversion settings. Each step has a status icon and text. Completed stages display elapsed time when timing is available. Failed and cancelled stages show the outcome and reason. Logs use the full main column below the execution plan and support copying and downloading the retained text.
 
 ## Model and preset selection
 

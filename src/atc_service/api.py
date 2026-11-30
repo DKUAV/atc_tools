@@ -1,6 +1,7 @@
 """Expose account-scoped HTTP endpoints for the first conversion workflow."""
 
 import logging
+from codecs import getincrementaldecoder
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from hashlib import sha256
@@ -88,11 +89,12 @@ class Job(BaseModel):
 
 
 class LogPart(BaseModel):
-    """Return a bounded section of an attempt log and the next byte offset."""
+    """Return a bounded log section, the next byte offset, and remaining data."""
 
     attempt_id: UUID | None
     text: str
     next_offset: int
+    has_more: bool
 
 
 class BrowserLogin(BaseModel):
@@ -782,6 +784,7 @@ def create_app(settings: Settings) -> FastAPI:
         """
         row, _ = store.job(owner, job_id)
         attempt = row["attempt_id"]
+        finished = row["state"] in {"succeeded", "failed", "cancelled"}
         with store.connect() as db:
             attempts = db.execute(
                 "SELECT id FROM attempts WHERE job_id = ? ORDER BY started_at, id",
@@ -789,23 +792,28 @@ def create_app(settings: Settings) -> FastAPI:
             ).fetchall()
         data = bytearray()
         position = 0
+        limit = 64 * 1024
         for row in attempts:
             path = settings.data_dir / "runs" / str(row["id"]) / "task.log"
             try:
                 with path.open("rb") as log:
                     size = path.stat().st_size
-                    if offset < position + size:
-                        log.seek(max(0, offset - position))
-                        data.extend(log.read(64 * 1024 - len(data)))
-                        if len(data) == 64 * 1024:
-                            break
+                    start = max(0, offset - position)
+                    if start < size and len(data) < limit:
+                        log.seek(start)
+                        data.extend(log.read(min(size - start, limit - len(data))))
                     position += size
             except FileNotFoundError:
                 continue
+        has_more = offset + len(data) < position
+        decoder = getincrementaldecoder("utf-8")(errors="replace")
+        text = decoder.decode(bytes(data), final=finished and not has_more)
+        pending, _ = decoder.getstate()
         return LogPart(
             attempt_id=attempt,
-            text=data.decode("utf-8", "replace"),
-            next_offset=offset + len(data) if data else min(offset, position),
+            text=text,
+            next_offset=min(offset + len(data) - len(pending), position),
+            has_more=has_more,
         )
 
     @app.post("/web/api/login", status_code=204)
@@ -1048,6 +1056,17 @@ def create_app(settings: Settings) -> FastAPI:
             Task status with current-session outputs.
         """
         row, outputs = store.job(session.owner, job_id)
+        if row["operation"] in {"compile_om", "retry_step"}:
+            with store.connect() as db:
+                inspection = db.execute(
+                    "SELECT started_at, finished_at FROM jobs "
+                    "WHERE owner = ? AND input_id = ? AND operation = 'inspect_onnx' "
+                    "AND state = 'succeeded' AND started_at IS NOT NULL AND finished_at <= ? "
+                    "ORDER BY finished_at DESC, id DESC LIMIT 1",
+                    (session.owner, row["input_id"], row["created_at"]),
+                ).fetchone()
+            if inspection:
+                row["stage_times"] = {**row["stage_times"], "inspect": inspection}
         return describe_job(row, outputs, row["browser_session_id"] == session.id)
 
     def describe_job(row: Row, outputs: list[Row], available: bool) -> Job:

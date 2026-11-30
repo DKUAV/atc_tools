@@ -61,13 +61,26 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-function showStage(stage, status) {
+function elapsedTime(timing) {
+  const milliseconds = Date.parse(timing?.finished_at) - Date.parse(timing?.started_at);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "";
+  if (milliseconds < 1000) return `${milliseconds} 毫秒`;
+  if (milliseconds < 60000) return `${(milliseconds / 1000).toFixed(1)} 秒`;
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+}
+
+function showStage(stage, status, timing) {
   const icon = $(`${stage}-icon`);
   icon.className = `stage-icon ${status === "uploading" ? "running" : status}`;
   icon.textContent = { queued: "·", succeeded: "✓", failed: "!", cancelled: "×" }[status] || "";
   const label = $(`${stage}-state`);
   label.dataset.state = status;
   if (label.textContent !== stateText[status]) label.textContent = stateText[status];
+  const duration = $(`${stage}-duration`);
+  const text = status === "succeeded" ? elapsedTime(timing) : "";
+  if (duration.textContent !== text) duration.textContent = text;
+  duration.hidden = !text;
 }
 
 function selectedPreset() {
@@ -90,7 +103,7 @@ function currentPlan(options) {
   return Object.fromEntries(ordered.map((stage) => [stage, "pending"]));
 }
 
-function renderStages(stages) {
+function renderStages(stages, times = {}) {
   const names = Object.keys(stageText).filter((stage) => stage in stages);
   const list = $("stages");
   if (list.dataset.names !== names.join(",")) {
@@ -103,16 +116,22 @@ function renderStages(stages) {
       const title = document.createElement("span");
       title.className = "stage-title";
       title.textContent = stageText[stage];
+      const meta = document.createElement("span");
+      meta.className = "stage-meta";
+      const duration = document.createElement("span");
+      duration.id = `${stage}-duration`;
+      duration.className = "stage-duration";
       const state = document.createElement("span");
       state.id = `${stage}-state`;
       state.className = "status-pill";
       state.setAttribute("aria-live", "polite");
-      row.append(icon, title, state);
+      meta.append(duration, state);
+      row.append(icon, title, meta);
       list.append(row);
     }
     list.dataset.names = names.join(",");
   }
-  for (const stage of names) showStage(stage, stages[stage]);
+  for (const stage of names) showStage(stage, stages[stage], times[stage]);
 }
 
 function configuration() {
@@ -188,6 +207,9 @@ function playLaunchCue() {
 function stopWatching() {
   clearTimeout(timer);
   viewing = undefined;
+  $("task-logs").hidden = true;
+  $("logs").textContent = "";
+  markCurrentTask();
 }
 
 function resetForm() {
@@ -280,8 +302,10 @@ async function loadHistory() {
     const summary = document.createElement("span");
     const status = document.createElement("span");
     button.type = "button";
+    button.dataset.taskId = task.id;
     name.textContent = task.filename;
     name.className = "history-name";
+    name.title = task.filename;
     summary.className = "help history-caption";
     status.className = "status-pill";
     status.dataset.state = task.state;
@@ -300,7 +324,20 @@ async function loadHistory() {
     });
     return row;
   });
+  const focused = document.activeElement;
+  const focusedTask = $("history").contains(focused) ? focused.dataset.taskId : undefined;
   $("history").replaceChildren(...items);
+  markCurrentTask();
+  if (focusedTask) {
+    const button = [...$("history").querySelectorAll("button")].find((item) => item.dataset.taskId === focusedTask);
+    button?.focus({ preventScroll: true });
+  }
+}
+
+function markCurrentTask() {
+  for (const button of $("history").querySelectorAll("button")) {
+    button.setAttribute("aria-current", String(button.dataset.taskId === viewing?.id));
+  }
 }
 
 function showOutputs(job) {
@@ -424,11 +461,15 @@ async function refreshTask(view) {
     }
     if (job.operation === "inspect_onnx") {
       view.inspection = true;
-      showStage("inspect", job.state);
+      showStage("inspect", job.state, job);
       renderStages(currentPlan(choices()));
     } else {
-      showStage("inspect", "succeeded");
-      renderStages(Object.keys(job.stages).length ? job.stages : { compile: job.state });
+      showStage("inspect", "succeeded", job.stage_times?.inspect);
+      if (Object.keys(job.stages).length) {
+        renderStages(job.stages, job.stage_times);
+      } else {
+        renderStages({ compile: job.state }, { compile: job });
+      }
     }
     $("cancel").hidden = terminal.has(job.state) || job.cancel_requested;
     const taskMessage = job.error || (job.cancel_requested && !terminal.has(job.state) ? "正在取消…" : "") ||
@@ -448,6 +489,8 @@ async function refreshTask(view) {
       view.attempt = job.attempt_id;
       view.offset = 0;
       view.log = "";
+      showLog("等待日志…");
+      logStatus("");
     }
     const part = await api(`/tasks/${view.id}/logs?offset=${view.offset}`);
     if (viewing !== view) return;
@@ -456,13 +499,12 @@ async function refreshTask(view) {
       return;
     }
     const additionalLog = part.next_offset > view.offset;
+    const hasMore = part.has_more ?? additionalLog;
     view.offset = part.next_offset;
     if (additionalLog) view.log += part.text;
-    const log = $("logs");
-    const nextText = view.log || (terminal.has(job.state) ? "暂无日志。" : "等待日志…");
-    if (log.textContent !== nextText) log.textContent = nextText;
-    if (!terminal.has(job.state) || additionalLog) {
-      timer = setTimeout(() => refreshTask(view), additionalLog ? 150 : 900);
+    showLog(view.log || (terminal.has(job.state) ? "暂无日志。" : "等待日志…"), !hasMore && Boolean(view.log));
+    if (!terminal.has(job.state) || hasMore) {
+      timer = setTimeout(() => refreshTask(view), hasMore ? 150 : 900);
     } else {
       await loadHistory();
     }
@@ -486,9 +528,77 @@ function watchTask(id, label, filename, reuseInspection = false) {
   $("retry-inputs").open = false;
   retryDataset.clear();
   $("cancel").hidden = true;
-  $("logs").textContent = "等待日志…";
+  $("task-logs").hidden = false;
+  showLog("等待日志…");
+  $("logs").scrollTop = 0;
+  logStatus("");
+  markCurrentTask();
+  if (!$("history").querySelector('[aria-current="true"]')) {
+    const view = viewing;
+    void loadHistory().catch((error) => { if (viewing === view) message(error.message); });
+  }
   void refreshTask(viewing);
 }
+
+function showLog(text, ready = false) {
+  const log = $("logs");
+  if (log.textContent !== text) log.textContent = text;
+  $("copy-log").disabled = !ready;
+  $("download-log").disabled = !ready;
+}
+
+function logStatus(text) {
+  $("log-status").textContent = text;
+  $("log-status").hidden = !text;
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to selection when clipboard permission is unavailable.
+    }
+  }
+  const focused = document.activeElement;
+  const buffer = document.createElement("textarea");
+  buffer.className = "clipboard-buffer";
+  buffer.tabIndex = -1;
+  buffer.readOnly = true;
+  buffer.value = text;
+  document.body.append(buffer);
+  try {
+    buffer.select();
+    if (!document.execCommand("copy")) throw new Error("Clipboard unavailable");
+  } finally {
+    buffer.remove();
+    focused?.focus({ preventScroll: true });
+  }
+}
+
+$("copy-log").addEventListener("click", async () => {
+  const view = viewing;
+  if (!view?.log) return;
+  let result = "日志已复制。";
+  try {
+    await copyText(view.log);
+  } catch {
+    result = "浏览器未允许复制。可下载日志或手动选中复制。";
+  }
+  if (view === viewing) logStatus(result);
+});
+
+$("download-log").addEventListener("click", () => {
+  const view = viewing;
+  if (!view?.log) return;
+  const url = URL.createObjectURL(new Blob([view.log], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `atc-task-${view.id}.log`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -544,6 +654,16 @@ $("compass").addEventListener("click", (event) => {
   const open = compass.getAttribute("aria-expanded") === "true";
   compass.setAttribute("aria-expanded", String(!open));
   $("compass-note").textContent = open ? "" : "发现隐藏补给。记得喝口水。";
+});
+$("toggle-history").addEventListener("click", (event) => {
+  const collapsed = $("workbench").toggleAttribute("data-history-collapsed");
+  const button = event.currentTarget;
+  const label = collapsed ? "展开历史任务" : "折叠历史任务";
+  button.setAttribute("aria-expanded", String(!collapsed));
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  $("history-content").hidden = collapsed;
+  $("refresh").hidden = collapsed;
 });
 $("refresh").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
 $("retry-parent").addEventListener("click", () => {

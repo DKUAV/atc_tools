@@ -36,7 +36,27 @@
         <button type="submit" class="primary">登录</button>
       </form>
     </section>
-    <div id="workbench" hidden>
+    <div id="workbench" class="workbench-layout" hidden>
+      <section class="panel history" aria-labelledby="history-title">
+        <div class="section-head">
+          <div class="panel-heading">
+            <button id="toggle-history" class="history-toggle" type="button" aria-controls="history-content" aria-expanded="true" aria-label="折叠历史任务" title="折叠历史任务">
+              <span class="section-icon history-icon" aria-hidden="true"></span>
+            </button>
+            <h2 id="history-title">历史任务</h2>
+          </div>
+          <button type="button" id="refresh" class="quiet">刷新</button>
+        </div>
+        <div id="history-content" class="history-content">
+          <div id="history-loading" class="history-loading" role="status" hidden>
+            <span class="sr-only">正在加载任务…</span>
+            <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-pill"></span></div>
+            <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-pill"></span></div>
+          </div>
+          <p id="empty-history" class="empty-history help" hidden>暂无任务</p>
+          <ul id="history" class="history-list"></ul>
+        </div>
+      </section>
       <div class="page-head">
         <div class="page-title"><h1>模型转换工作台</h1><p>上传 ONNX，配置并执行模型转换。</p></div>
         <button type="button" id="new-model" class="secondary new-button"><span aria-hidden="true">+</span>新建转换</button>
@@ -114,8 +134,8 @@
               </span>
             </div>
             <ol id="stages" class="stages">
-              <li><span id="inspect-icon" class="stage-icon" aria-hidden="true"></span><span class="stage-title">上传并检查 ONNX</span><span id="inspect-state" class="status-pill" aria-live="polite">未开始</span></li>
-              <li><span id="compile-icon" class="stage-icon" aria-hidden="true"></span><span class="stage-title">编译模型</span><span id="compile-state" class="status-pill" aria-live="polite">未开始</span></li>
+              <li><span id="inspect-icon" class="stage-icon" aria-hidden="true"></span><span class="stage-title">上传并检查 ONNX</span><span class="stage-meta"><span id="inspect-duration" class="stage-duration" hidden></span><span id="inspect-state" class="status-pill" aria-live="polite">未开始</span></span></li>
+              <li><span id="compile-icon" class="stage-icon" aria-hidden="true"></span><span class="stage-title">编译模型</span><span class="stage-meta"><span id="compile-duration" class="stage-duration" hidden></span><span id="compile-state" class="status-pill" aria-live="polite">未开始</span></span></li>
             </ol>
             <div id="task-detail" class="task-detail" hidden>
               <div class="section-head"><h3 id="task-title">任务详情</h3><button id="cancel" class="quiet" type="button" hidden>取消任务</button></div>
@@ -127,10 +147,6 @@
                 <div id="retry-actions" class="picker-actions"></div>
               </div>
               <button id="retry-parent" class="quiet" type="button" hidden>返回原转换任务</button>
-              <div class="log-card">
-                <h3>执行日志</h3>
-                <pre id="logs" tabindex="0" aria-label="执行日志">等待日志…</pre>
-              </div>
             </div>
           </section>
           <div class="execution-space">
@@ -143,18 +159,16 @@
           </div>
         </div>
       </div>
-      <section class="panel history" aria-labelledby="history-title">
+      <section id="task-logs" class="panel task-logs" aria-labelledby="logs-title" hidden>
         <div class="section-head">
-          <div class="panel-heading"><span class="section-icon history-icon" aria-hidden="true"></span><h2 id="history-title">我的任务</h2></div>
-          <button type="button" id="refresh" class="quiet">刷新</button>
+          <h2 id="logs-title">运行日志</h2>
+          <div class="log-actions">
+            <button id="copy-log" class="quiet" type="button" disabled>复制日志</button>
+            <button id="download-log" class="quiet" type="button" disabled>下载日志</button>
+          </div>
         </div>
-        <div id="history-loading" class="history-loading" role="status" hidden>
-          <span class="sr-only">正在加载任务…</span>
-          <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-pill"></span></div>
-          <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-pill"></span></div>
-        </div>
-        <p id="empty-history" class="empty-history help" hidden>暂无任务</p>
-        <ul id="history" class="history-list"></ul>
+        <p id="log-status" class="help" role="status" hidden></p>
+        <pre id="logs" tabindex="0" aria-labelledby="logs-title">等待日志…</pre>
       </section>
     </div>
   </main>

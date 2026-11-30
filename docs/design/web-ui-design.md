@@ -7,8 +7,8 @@ Serve the private workbench from the existing FastAPI service on the same origin
 1. The entry page signs the user in to a server-side session. The task list loads account-owned summaries. The conversion form loads available targets and presets from the server.
 2. Selecting a local ONNX triggers an upload and model inspection. The UI waits for the result, displays model inputs, and enables valid choices. It presents a read-only plan from the chosen workflow preset and requested options.
 3. Calibration and validation each use one upload control with file and folder commands. The UI presents one common dimensions configuration and one common numerical configuration when either dataset is needed.
-4. The browser submits the selected preset, required resources, shape selections, and shared preparation settings. It keeps one idempotency key for a submission attempt and opens the returned task or workflow ID. Poll status and read logs by offset. Use the backend's step status to render the indicators.
-5. The detail page lists artifacts as they are published. The history screen continues to display state and logs after the files have been removed from the session.
+4. The browser submits the selected preset, required resources, shape selections, and shared preparation settings. It keeps one idempotency key for a submission attempt and opens the returned task or workflow ID. Poll status and read logs by byte offset, preserving UTF-8 characters across chunks. The execution plan uses backend stage status and timestamps for each completed stage.
+5. The task detail lists artifacts as they are published. Select older tasks from the history sidebar even after their session files have been removed. The log panel below the main content offers copy and download after the browser has read the available log chunks.
 
 ## Browser API and validation
 
