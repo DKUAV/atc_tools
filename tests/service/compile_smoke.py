@@ -1,4 +1,4 @@
-"""Compile MobileNetV2 with original precision and INT8 through the API."""
+"""Compile a vision model with original precision and INT8 through the API."""
 
 import argparse
 import json
@@ -57,18 +57,23 @@ def save_log(token: str, job_id: str, path: Path) -> None:
 
 
 def main() -> None:
-    """Inspect and compile the pinned model, saving diagnostics for both targets."""
+    """Inspect and compile the selected smoke-test model, saving job diagnostics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
     parser.add_argument("reports", type=Path)
+    parser.add_argument("--yolov8", action="store_true", help="Test YOLOv8n on 910B2")
     args = parser.parse_args()
+    model_name = "yolov8n.onnx" if args.yolov8 else "mobilenetv2-12.onnx"
+    input_name = "images" if args.yolov8 else "input"
+    size = 1024 if args.yolov8 else 224
+    targets = ("910B2",) if args.yolov8 else ("310B4", "910B2")
     token = os.environ["ATC_SMOKE_TOKEN_A"]
     args.reports.mkdir(parents=True, exist_ok=True)
     model = args.model.read_bytes()
     uploaded = json.loads(
         request(
             token,
-            "/v1/assets?filename=mobilenetv2-12.onnx",
+            f"/v1/assets?filename={model_name}",
             data=model,
             media_type="application/octet-stream",
             status=201,
@@ -92,12 +97,13 @@ def main() -> None:
         save_log(token, inspect_job["id"], args.reports / "inspection.log")
 
     # Fix the model's dynamic batch axis and generate repeatable calibration inputs.
-    shape = (1, 3, 224, 224)
+    shape = (1, 3, size, size)
     rng = np.random.default_rng(42)
+    generate_samples = rng.random if args.yolov8 else rng.standard_normal
     calibration = []
     for index in range(4):
         sample = BytesIO()
-        np.save(sample, rng.standard_normal(shape, dtype=np.float32))
+        np.save(sample, generate_samples(shape, dtype=np.float32))
         asset = json.loads(
             request(
                 token,
@@ -109,7 +115,7 @@ def main() -> None:
         )
         calibration.append([asset["id"]])
 
-    for precision, target in product(("origin", "int8"), ("310B4", "910B2")):
+    for precision, target in product(("origin", "int8"), targets):
         preset = f"{target.lower()}-{precision}"
         samples = calibration if precision == "int8" else []
         job = json.loads(
@@ -148,8 +154,10 @@ def main() -> None:
             assert build["precision"] == precision, build
             assert build["calibration_batches"] == len(samples), build
             assert build["model_sha256"] == sha256(artifact).hexdigest(), build
-            assert build["input_shapes"] == {"input": list(shape)}, build
-            print(f"MobileNetV2 compiled with {preset}, OM size {len(artifact)} bytes.")
+            assert build["input_shapes"] == {input_name: list(shape)}, build
+            print(
+                f"{model_name} compiled with {preset}, OM size {len(artifact)} bytes."
+            )
         finally:
             save_log(token, job["id"], args.reports / f"{preset}-compile.log")
 

@@ -3,8 +3,9 @@ set -euo pipefail
 case "${1:-}:$#" in
     simulate:1) export ATC_SIMULATE_COMPILE=1 ;;
     compile:3) export ATC_SIMULATE_COMPILE=0 ATC_AMCT_TARGETS=310B4,910B2 ;;
+    compile:4) export ATC_SIMULATE_COMPILE=0 ATC_AMCT_TARGETS=910B2 ;;
     attention:2) export ATC_SIMULATE_COMPILE=0 ATC_AMCT_TARGETS=910B2 ;;
-    *) echo 'Usage: service-smoke.sh simulate | compile MODEL REPORTS | attention REPORTS' >&2; exit 2 ;;
+    *) echo 'Usage: service-smoke.sh simulate | compile MODEL REPORTS [--yolov8] | attention REPORTS' >&2; exit 2 ;;
 esac
 mode=$1
 shift
