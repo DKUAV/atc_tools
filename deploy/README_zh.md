@@ -62,6 +62,7 @@ cp lab.env.example lab.env
 | `ASCEND_VISIBLE_DEVICES` | 空 | 填写一个 910B2 物理设备 ID，或以逗号分隔的列表，例如 `5,3`。任务使用第一个 ID。只做转换时留空。 |
 | `ATC_AMCT_TARGETS` | 空 | 已完成验证的 INT8 目标芯片列表，逗号分隔（`lab.env.example` 示例为 `310B4,910B2`）。 |
 | `ATC_SIMULATE_COMPILE` | `0` | 设为 `1` 开启无昇腾硬件的模拟模式；真实部署保持 `0`。 |
+| `ATC_RUN_AS_ROOT` | `0` | 排查权限问题时设为 `1`，网页工作台和 API 提交的任务会以容器内 UID/GID `0` 执行。此模式下任务执行进程共用 root 身份。 |
 | `ATC_CPUS` | `4` | 容器可用 CPU 核数上限（`cpus`）。 |
 | `ATC_MEMORY_BYTES` | `8589934592` | 容器内存上限（字节，默认 8 GiB，`mem_limit`）。 |
 | `ATC_CPU_SLOTS` | `2` | CPU 类任务（如 ONNX 检查、CPU 推理）的并发槽位数。 |

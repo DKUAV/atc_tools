@@ -28,6 +28,7 @@ class Settings:
     cpu_slots: int = 2
     compile_slots: int = 1
     scratch_bytes: int = 4 * 1024**3
+    run_as_root: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -77,6 +78,7 @@ class Settings:
             cpu_slots=int(os.environ.get("ATC_CPU_SLOTS", 2)),
             compile_slots=int(os.environ.get("ATC_COMPILE_SLOTS", 1)),
             scratch_bytes=int(os.environ.get("ATC_SCRATCH_BYTES", 4 * 1024**3)),
+            run_as_root=os.environ.get("ATC_RUN_AS_ROOT") == "1",
         )
 
     def __post_init__(self) -> None:

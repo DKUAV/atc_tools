@@ -62,6 +62,7 @@ All environment variables supported by `compose.yaml` are listed below (items ma
 | `ASCEND_VISIBLE_DEVICES` | *(empty)* | One physical 910B2 device ID or a comma-separated list, such as `5,3`. Tasks use the first ID. Leave empty for compilation without NPU execution. |
 | `ATC_AMCT_TARGETS` | *(empty)* | Comma-separated list of validated INT8 targets (e.g. `310B4,910B2` in `lab.env.example`). |
 | `ATC_SIMULATE_COMPILE` | `0` | Set `1` to enable hardware-free simulation mode; keep `0` in production. |
+| `ATC_RUN_AS_ROOT` | `0` | Set to `1` to diagnose permissions by running Web Workbench and API tasks with container UID/GID `0`. Task executors share the root identity in this mode. |
 | `ATC_CPUS` | `4` | Container CPU core limit (`cpus`). |
 | `ATC_MEMORY_BYTES` | `8589934592` | Container memory limit in bytes (default 8 GiB, `mem_limit`). |
 | `ATC_CPU_SLOTS` | `2` | Concurrent slots for CPU jobs (e.g. ONNX inspection, CPU inference). |

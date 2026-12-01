@@ -20,6 +20,8 @@ def main() -> int:
     int
         Zero for a complete result or one for a failed operation.
     """
+    if os.name == "posix":
+        print(f"Executor identity: UID={os.geteuid()} GID={os.getegid()}", flush=True)
     inputs = Path(os.environ.get("ATC_TASK_INPUT", "/work/input"))
     output = Path(os.environ.get("ATC_TASK_OUTPUT", "/work/output"))
     model = inputs / "model.onnx"

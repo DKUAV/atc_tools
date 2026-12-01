@@ -456,7 +456,7 @@ def _stop_group(process: subprocess.Popen[bytes]) -> None:
 def _execute(
     settings: Settings,
     store: Store,
-    slot_uid: int,
+    executor_uid: int,
     job: Row,
 ) -> None:
     """Stage one operation, execute it, and publish verified results.
@@ -467,8 +467,8 @@ def _execute(
         Task resource limits and storage paths.
     store
         Persistent job state and cancellation requests.
-    slot_uid
-        Dedicated Linux identity for this execution slot.
+    executor_uid
+        Linux identity selected for the task subprocess.
     job
         Claimed job and execution attempt.
     """
@@ -487,9 +487,9 @@ def _execute(
         directory.mkdir(mode=0o700, parents=True)
         inputs.mkdir()
         output.mkdir()
-        os.chown(directory, -1, slot_uid)
+        os.chown(directory, -1, executor_uid)
         directory.chmod(0o710)
-        os.chown(output, slot_uid, slot_uid)
+        os.chown(output, executor_uid, executor_uid)
         output.chmod(0o700)
         workflow = job["workflow"]
         action = workflow.get("action") if workflow is not None else None
@@ -574,7 +574,7 @@ def _execute(
             encoding="utf-8",
         )
         for path in (inputs, *inputs.rglob("*")):
-            os.chown(path, -1, slot_uid)
+            os.chown(path, -1, executor_uid)
             path.chmod(0o550 if path.is_dir() else 0o440)
         device_groups = (
             sorted(
@@ -593,8 +593,8 @@ def _execute(
         )
         command = [
             "setpriv",
-            f"--reuid={slot_uid}",
-            f"--regid={slot_uid}",
+            f"--reuid={executor_uid}",
+            f"--regid={executor_uid}",
             "--groups=" + ",".join(map(str, device_groups))
             if device_groups
             else "--clear-groups",
@@ -611,11 +611,12 @@ def _execute(
             "-m",
             "atc_tools.executor",
         ]
+        executor_user = "root" if executor_uid == 0 else f"atc-slot-{executor_uid}"
         environment = {
             **os.environ,
             "HOME": str(output),
-            "USER": f"atc-slot-{slot_uid}",
-            "LOGNAME": f"atc-slot-{slot_uid}",
+            "USER": executor_user,
+            "LOGNAME": executor_user,
             "ASCEND_PROCESS_LOG_PATH": str(output / "vendor-logs"),
             "TMPDIR": str(output),
             "ATC_TASK_INPUT": str(inputs),
@@ -796,7 +797,8 @@ def run_worker(settings: Settings) -> None:
                         del running[slot]
                     job = store.claim(lane)
                     if job is not None:
+                        executor_uid = 0 if settings.run_as_root else 20000 + slot
                         running[slot] = pool.submit(
-                            _execute, settings, store, 20000 + slot, job
+                            _execute, settings, store, executor_uid, job
                         )
                 sleep(0.25)

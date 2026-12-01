@@ -11,6 +11,16 @@ from atc_service.workflows import browser_presets
 class DeviceDeploymentTest(unittest.TestCase):
     """Exercise Ascend device selection from the Compose environment."""
 
+    def test_root_execution_requires_opt_in(self) -> None:
+        """Keep slot identities unless deployment explicitly enables root."""
+        for env, expected in (
+            ({}, False),
+            ({"ATC_RUN_AS_ROOT": "0"}, False),
+            ({"ATC_RUN_AS_ROOT": "1"}, True),
+        ):
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
+                self.assertEqual(Settings.from_env().run_as_root, expected)
+
     def test_service_enables_checks_from_selected_device(self) -> None:
         """Select the first device in configured order and enable 910B2 checks."""
         cases = (
