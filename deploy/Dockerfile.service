@@ -1,11 +1,15 @@
 ARG ASCEND_ATC_IMAGE
 FROM ${ASCEND_ATC_IMAGE}
+
 ARG ASCEND_ATC_IMAGE
 ARG VCS_REF
 ENV ATC_BASE_IMAGE=${ASCEND_ATC_IMAGE}
+
 LABEL org.opencontainers.image.source="https://github.com/DKUAV/atc_tools" \
       org.opencontainers.image.revision=${VCS_REF}
+
 USER root
+
 RUN --network=none --mount=type=bind,source=dist,target=/wheels \
     set -- /wheels/atc_tools-*.whl && test "$#" = 1 \
     && /opt/onnx/bin/python -I -m pip install --no-index "$1[service]" \
@@ -20,4 +24,7 @@ RUN --network=none --mount=type=bind,source=dist,target=/wheels \
     && atc_tools --version && atc_tools om --help > /dev/null \
     && groupadd --gid 10001 atc-service \
     && useradd --uid 10001 --gid 10001 --no-create-home atc-service
+
+WORKDIR /data
+
 CMD ["atc_service", "serve"]
