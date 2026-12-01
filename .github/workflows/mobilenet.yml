@@ -1,4 +1,4 @@
-name: MobileNetV2 Ascend compilation
+name: Ascend compilation smoke tests
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +10,7 @@ on:
         description: Checks to run
         required: true
         type: choice
-        options: [all, compile, offline]
+        options: [all, compile, offline, attention]
 permissions:
   contents: read
   packages: read
@@ -31,10 +31,17 @@ jobs:
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
           docker pull "$ATC_APP_IMAGE"
       - name: Compile through the API
-        if: inputs.checks != 'offline'
+        if: inputs.checks == 'all' || inputs.checks == 'compile'
         run: bash scripts/ci/compile-mobilenet.sh
+      - name: Quantize and compile attention MatMul through the API
+        if: inputs.checks == 'attention'
+        run: |
+          reports="$RUNNER_TEMP/attention-logs"
+          mkdir -p "$reports"
+          docker image inspect --format '{{json .RepoDigests}}' "$ATC_APP_IMAGE" > "$reports/application-image.json"
+          bash scripts/ci/service-smoke.sh attention "$reports"
       - name: Cold-start the offline bundle
-        if: inputs.checks != 'compile'
+        if: inputs.checks == 'all' || inputs.checks == 'offline'
         run: |
           bash deploy/pack-offline.sh "$RUNNER_TEMP/bundle" "$ATC_APP_IMAGE"
           cd "$RUNNER_TEMP/bundle"
@@ -44,7 +51,12 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           ATC_COMPOSE_FILE="$RUNNER_TEMP/bundle/compose.yaml" bash scripts/ci/service-smoke.sh simulate
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && inputs.checks != 'offline'
+        if: always() && (inputs.checks == 'all' || inputs.checks == 'compile')
         with:
           name: mobilenet-compilation-logs
           path: ${{ runner.temp }}/mobilenet-logs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && inputs.checks == 'attention'
+        with:
+          name: attention-compilation-logs
+          path: ${{ runner.temp }}/attention-logs
