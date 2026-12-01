@@ -3,7 +3,8 @@ set -euo pipefail
 case "${1:-}:$#" in
     simulate:1) export ATC_SIMULATE_COMPILE=1 ;;
     compile:3) export ATC_SIMULATE_COMPILE=0 ATC_AMCT_TARGETS=310B4,910B2 ;;
-    *) echo 'Usage: service-smoke.sh simulate | compile MODEL REPORTS' >&2; exit 2 ;;
+    attention:2) export ATC_SIMULATE_COMPILE=0 ATC_AMCT_TARGETS=910B2 ;;
+    *) echo 'Usage: service-smoke.sh simulate | compile MODEL REPORTS | attention REPORTS' >&2; exit 2 ;;
 esac
 mode=$1
 shift
@@ -35,6 +36,10 @@ export ATC_SMOKE_TOKEN_A
 ATC_SMOKE_TOKEN_A=$("${app[@]}" atc_service issue-token smoke-a)
 if [[ $mode == compile ]]; then
     uv run --locked python tests/service/compile_smoke.py "$@"
+    exit 0
+fi
+if [[ $mode == attention ]]; then
+    uv run --locked python tests/service/attention_smoke.py "$@"
     exit 0
 fi
 export ATC_SMOKE_USER_A=smoke-a ATC_SMOKE_USER_B=smoke-b ATC_SMOKE_TOKEN_B
