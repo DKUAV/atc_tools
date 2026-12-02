@@ -11,7 +11,7 @@ Algorithm submitters upload the required files and provide the algorithm name, g
 ## Required inputs
 
 - One self-contained ONNX model with embedded weights. Show the model input names, shapes, and data types after inspection.
-- One C++ source file implementing the two platform-defined functions for preprocessing and post-processing.
+- One C++ source file implementing `Preprocess` and `Postprocess` from the [C++ submission interface](#c-submission-interface).
 - One dataset ZIP containing the calibration and validation sets.
 - The four contact and identification fields. Store contact details as text so formatting such as a country code or leading zeros survives export.
 
@@ -70,17 +70,79 @@ Each `sample.json` maps ONNX input names to files in the sample directory. Inclu
 | Task type | Golden output |
 | --- | --- |
 | Classification | The final class ID for single-label classification. |
-| Object detection | The class and bounding box for each detected object in original image coordinates. |
-| Semantic segmentation | A referenced single-channel mask with class IDs at the original image resolution. |
-| Instance segmentation | A referenced annotation file with a class and a mask for each instance at the original image resolution. The representation must support overlapping instances. |
+| Object detection | The class and bounding box for each detected object in the comparison coordinate space. |
+| Semantic segmentation | A referenced single-channel class-ID mask at the comparison resolution. |
+| Instance segmentation | A referenced annotation file with a class and a mask at the comparison resolution for each instance. The representation must support overlapping instances. |
 
-The algorithm team supplies the golden outputs from its original inference pipeline, such as a Torch model with its original preprocessing and post-processing. The platform measures agreement with those final outputs. The comparison primarily verifies the submitted pre- and post-processing as part of the converted inference pipeline. The platform computes agreement under its own evaluation policy. It displays the ONNX and INT8 results for diagnosis and uses only the 910B2 FP16 result for the agreement gate. A valid golden may describe an image with zero detections or instances.
+The algorithm team supplies the golden outputs from its original inference pipeline, such as a Torch model with its original preprocessing and post-processing. The platform measures agreement with those final outputs. The comparison primarily verifies the submitted pre- and post-processing as part of the converted inference pipeline. The platform computes agreement under its own evaluation policy. It displays the ONNX and INT8 results for diagnosis and uses only the 910B2 FP16 result for the agreement gate. A valid golden may describe an image with zero detections or instances. Spatial comparisons require golden outputs and predictions in the same coordinate space and at the same resolution for masks.
 
 Reject incomplete input mappings, missing or invalid golden data, and references outside the sample directory. Enforce limits on expanded archive size, file count, and individual files before processing the dataset.
 
-## C++ execution boundary
+## C++ submission interface
 
-The preprocessing function receives the named sample inputs and returns model-ready tensors and any geometry metadata needed by post-processing. The post-processing function receives the inference outputs and applicable metadata, then returns standardized task results in the coordinates of the original input where relevant. The service validates tensor names, shapes, and data types, and validates returned results before evaluation.
+The public V1 header is `include/atc_submission_v1.hpp` in the `atc_tools` repository. The uploaded source and the sandbox runner compile against the same header with C++17 and OpenCV. Submitters may use the platform-provided `vision_process_compiler` library (AIP). The public interface uses standard C++ and OpenCV types.
+
+```cpp
+namespace atc::submission::v1 {
+
+/** @brief Describe a named tensor and its logical dimensions. */
+struct TensorSpec {
+  std::string name;
+  std::vector<std::int64_t> shape;
+  DType dtype;
+};
+
+/** @brief Own a dense tensor stored in row-major order. */
+struct Tensor {
+  TensorSpec spec;
+  std::vector<std::byte> data;
+
+  /** @brief Copy Mat elements in logical order into the specified shape. */
+  static Tensor FromMat(const cv::Mat& mat, const TensorSpec& spec);
+
+  /** @brief Copy the tensor into a Mat with the requested channel count. */
+  cv::Mat ToMat(int channels = 1) const;
+
+  /** @brief Read an element using zero-based multidimensional indices. */
+  template <typename T>
+  T At(std::initializer_list<std::int64_t> indices) const;
+
+  /** @brief Write an element using zero-based multidimensional indices. */
+  template <typename T>
+  void Set(std::initializer_list<std::int64_t> indices, T value);
+};
+
+using TensorPtr = std::shared_ptr<Tensor>;
+using ConstTensorPtr = std::shared_ptr<const Tensor>;
+
+/** @brief Convert decoded image tensors to the required model inputs. */
+std::vector<TensorPtr> Preprocess(
+    const std::vector<ConstTensorPtr>& images,
+    const std::vector<TensorSpec>& input_specs);
+
+/** @brief Convert the outputs of one model invocation to a prediction. */
+Prediction Postprocess(const std::vector<ConstTensorPtr>& outputs);
+
+}  // namespace atc::submission::v1
+```
+
+- The platform decodes each image to an RGB `uint8` tensor of shape `[H, W, 3]`. Its name comes from the ONNX input key in `sample.json`. The `input_specs` vector supplies concrete shapes and element types for the model inputs. The algorithm returns one tensor per required input. The platform checks for null pointers, missing or duplicate names, and mismatched shapes, element types, or byte counts. Names determine the mapping.
+- For ONNX, FP16 OM, and INT8 OM, the platform maps each runtime output unambiguously to its original ONNX output name. `Postprocess` receives only those named output tensors. The same function handles all three runtimes.
+- `FromMat` checks the element type and count and copies the logical elements, including when a Mat is non-contiguous. The caller arranges elements in model order before conversion. `ToMat()` copies into a single-channel Mat with the tensor dimensions. `ToMat(3)` copies an `[H, W, 3]` tensor into a two-dimensional, three-channel Mat. Requesting a conversion for a dtype that Mat cannot represent, such as `int64`, reports an error.
+- `At<T>` and `Set<T>` check dtype, rank, and index bounds, then read or write one value in the tensor's byte buffer. For an NCHW float32 tensor, `At<float>({0, 2, 100, 150})` reads one element without converting the tensor to a Mat.
+
+`Prediction` is a `std::variant<Classification, std::vector<Detection>, SemanticSegmentation, std::vector<Instance>>`.
+
+| Result type | Fields |
+| --- | --- |
+| `Classification` | `std::int64_t class_id` |
+| `Detection` | `std::int64_t class_id`, `float score`, `std::array<float, 4> box_xyxy` |
+| `SemanticSegmentation` | `cv::Mat class_ids` of type `CV_16UC1` |
+| `Instance` | `std::int64_t class_id`, `float score`, `cv::Mat mask` of type `CV_8UC1` with pixel values `0` or `1` |
+
+Detection and instance segmentation can return empty vectors. Bounding boxes use model-input pixel coordinates, and masks use the model-input image dimensions. The external scheduler handles sliding-window inference, merging predictions across windows, and projection to the original image. The platform validates each prediction against the declared task type before evaluation.
+
+## C++ execution boundary
 
 Compile and execute uploaded C++ as untrusted code in a dedicated CPU sandbox. The sandbox has a bounded runtime, CPU, memory, process count, disk use, and output size. It receives only the current step's inputs and a private writable workspace. Network access, host credentials, service storage, other submissions, and NPU devices are outside its boundary. The platform runs CANN, OM inference, and `msprof` separately. Only the platform evaluator reads golden outputs and decides whether a submission passes.
 
@@ -105,12 +167,13 @@ Archives remain available after the originating browser session ends. The archiv
 | Golden agreement | Submit valid datasets for classification, detection, semantic segmentation, and instance segmentation. Confirm that only the FP16 result against golden drives the agreement decision, including when FP16 agrees with golden and ONNX does not. |
 | INT8 outcome | Confirm that a low INT8 agreement score permits delivery when all required stages pass. Confirm that a failed INT8 build or inference prevents delivery and that a successful retry can complete it. |
 | Intake validation | Exercise a multi-input sample and reject an incomplete mapping, a missing mask, and an out-of-directory file reference with actionable messages. |
+| C++ submission interface | Verify that a multi-input `Preprocess` can return tensors in a different order from the input specs and that the platform binds them by name. Check Mat conversion, indexed tensor access, and all four prediction types. Confirm that the same `Postprocess` receives the original ONNX output names on all three inference paths. |
 | Isolation | Verify that the compiler and runner cannot access golden files, the network, NPU devices, or unrelated files. Verify that over-limit execution is stopped and reported. |
 | Archive | Verify the exported YAML, original inputs, complete datasets, target-specific OM files, reports, and checksums. Download through the archive link after a new login and compare the bytes with the Samba copy. Verify that an interrupted publication exposes no partial package at the final path. |
 
 ## Design decisions to confirm
 
 - Define the agreement metric, aggregation, and initial operator-configured threshold for each task type. Specify coordinate conventions, matching rules, ignored pixels or classes, and scoring for empty outputs.
-- Finalize the versioned dataset schema and C++ interface, supported compiler dependencies, runtime isolation implementation, and per-submission limits.
+- Finalize the versioned dataset schema, supported tensor dtypes, compiler and library versions, runtime isolation implementation, and per-submission limits.
 - Confirm the CANN and AMCT presets for both targets and the `msprof` preset. The proposed profiling scope is both 910B2 OM variants with the same prepared inputs.
 - Set the archive root and link mapping, recipient permissions, and retention period for complete archives and failed attempts.
