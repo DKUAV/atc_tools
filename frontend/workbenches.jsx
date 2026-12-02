@@ -236,6 +236,7 @@ export function Workbenches() {
         </div>
         <p id="log-status" className="help" role="status" hidden></p>
         <pre id="logs" tabIndex="0" aria-labelledby="logs-title">等待日志…</pre>
+        <div id="log-resize" className="log-resize" role="separator" tabIndex="0" aria-label="调整日志窗口高度" aria-controls="logs" aria-orientation="horizontal" title="拖动调整日志窗口高度"></div>
       </Panel>
     </div>
   </main>

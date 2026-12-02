@@ -8,6 +8,8 @@ const apiRoot = "/web/api";
 const connectionError = "无法连接服务，请检查网络后重试。";
 const modelUpload = $("model-upload");
 const modelPicker = $("model");
+const logWindow = $("logs");
+const logResize = $("log-resize");
 const stateText = {
   idle: "未开始", uploading: "上传中", queued: "排队中", running: "进行中",
   succeeded: "已完成", failed: "失败", cancelled: "已取消", pending: "未开始", skipped: "已跳过",
@@ -544,11 +546,46 @@ function watchTask(id, label, filename, reuseInspection = false) {
 }
 
 function showLog(text, ready = false) {
-  const log = $("logs");
-  if (log.textContent !== text) log.textContent = text;
+  if (logWindow.textContent !== text) logWindow.textContent = text;
   $("copy-log").disabled = !ready;
   $("download-log").disabled = !ready;
 }
+
+function logHeightRange() {
+  const min = Math.ceil(parseFloat(getComputedStyle(logWindow).minHeight));
+  return { min, max: Math.max(min, window.innerHeight) };
+}
+
+function resizeLog(height) {
+  const { min, max } = logHeightRange();
+  logWindow.style.setProperty("--log-height", `${Math.max(min, Math.min(max, Math.round(height)))}px`);
+}
+
+let logDrag;
+logResize.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0) return;
+  logDrag = { y: event.clientY, height: logWindow.offsetHeight };
+  logResize.setPointerCapture(event.pointerId);
+});
+logResize.addEventListener("pointermove", (event) => {
+  if (logDrag && logResize.hasPointerCapture(event.pointerId)) {
+    resizeLog(logDrag.height + event.clientY - logDrag.y);
+  }
+});
+logResize.addEventListener("lostpointercapture", () => { logDrag = undefined; });
+logResize.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  event.preventDefault();
+  resizeLog(logWindow.offsetHeight + (event.key === "ArrowDown" ? 24 : -24));
+});
+
+new ResizeObserver(() => {
+  if (!logWindow.offsetHeight) return;
+  const { min, max } = logHeightRange();
+  logResize.setAttribute("aria-valuemin", String(min));
+  logResize.setAttribute("aria-valuemax", String(max));
+  logResize.setAttribute("aria-valuenow", String(logWindow.offsetHeight));
+}).observe(logWindow);
 
 function logStatus(text) {
   $("log-status").textContent = text;
