@@ -574,7 +574,7 @@ def _execute(
             encoding="utf-8",
         )
         for path in (inputs, *inputs.rglob("*")):
-            os.chown(path, -1, executor_uid)
+            os.chown(path, executor_uid, executor_uid)
             path.chmod(0o550 if path.is_dir() else 0o440)
         device_groups = (
             sorted(
@@ -591,13 +591,12 @@ def _execute(
             if use_npu
             else []
         )
+        groups = sorted({executor_uid, *device_groups})
         command = [
             "setpriv",
             f"--reuid={executor_uid}",
             f"--regid={executor_uid}",
-            "--groups=" + ",".join(map(str, device_groups))
-            if device_groups
-            else "--clear-groups",
+            "--groups=" + ",".join(map(str, groups)),
             "--inh-caps=-all",
             "--ambient-caps=-all",
             "--no-new-privs",
