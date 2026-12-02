@@ -155,6 +155,8 @@ def main() -> None:
     }
     bob.call(f"/web/api/tasks/{inspection['id']}", 404)
     bob.call(f"/web/api/files/{report}", 404)
+    history = {row["id"] for row in json.loads(alice.call("/web/api/tasks"))}
+    assert inspection["id"] in history
     same_account = Browser()
     same_account.login(alice_name, alice_password)
     same_account.call(f"/web/api/files/{report}", 404)
@@ -186,10 +188,9 @@ def main() -> None:
     }
     log = json.loads(same_account.call(f"/web/api/tasks/{job['id']}/logs"))
     assert "Simulating Ascend310B4" in log["text"] and not log["has_more"]
-    assert any(
-        row["id"] == job["id"]
-        for row in json.loads(same_account.call("/web/api/tasks"))
-    )
+    history = {row["id"] for row in json.loads(same_account.call("/web/api/tasks"))}
+    assert job["id"] in history
+    assert inspection["id"] not in history
     if data_dir := os.environ.get("ATC_SMOKE_DATA_DIR"):
         ids = [inspection["input_id"], report, *(file["id"] for file in job["outputs"])]
         deadline = monotonic() + 30
