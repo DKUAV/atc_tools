@@ -56,6 +56,7 @@ platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
 [[ $platform == linux/arm64 ]] || fail 'Expected a native ARM64 image'
 mkdir -- "$output"
 cp -- "$deployment_dir/compose.yaml" "$output/compose.yaml"
+cp -- "$deployment_dir/compose.submission.yaml" "$output/compose.submission.yaml"
 cp -- "$deployment_dir/lab.env.example" "$output/lab.env.example"
 cp -- "$deployment_dir/README.md" "$output/README.md"
 cp -- "$deployment_dir/README_zh.md" "$output/README_zh.md"
@@ -63,5 +64,5 @@ printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.
 docker image save --output "$output/images.tar" "$image"
 (
     cd -- "$output"
-    sha256sum compose.yaml lab.env.example README.md README_zh.md images.txt images.tar > SHA256SUMS
+    sha256sum compose.yaml compose.submission.yaml lab.env.example README.md README_zh.md images.txt images.tar > SHA256SUMS
 )

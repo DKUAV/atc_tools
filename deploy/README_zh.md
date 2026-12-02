@@ -159,3 +159,42 @@ curl -sS "http://127.0.0.1:8766/readyz"
   1. 导入最终测试通过的应用镜像，更新 `lab.env` 中的 `ATC_APP_IMAGE`，保持原有数据目录和 SSH 挂载不变重建容器。
   2. 验证服务就绪状态（`/readyz`）、原始复现用例以及历史产物的正常下载。
   3. 归档记录本次发布的源码 commit、wheel 校验和、基础镜像 digest 和最终镜像仓库 digest。
+
+## 5. 提交工作台
+
+### 本地预览
+
+在 Linux 或 WSL 2 中，从仓库目录启动预览。准备好安装了 `atc_tools[service]` 的 Python 环境和沙箱文件系统。脚本每次启动会创建独立的本地数据库，并打印临时 `demo` 账号密码。打开终端显示的本机地址，按 Ctrl+C 停止预览。如果默认端口 18766 已被占用，可用 `--port` 选择其他端口。
+
+```bash
+sudo bash scripts/run_submission_preview.sh \
+  --python "$PWD/.venv/bin/python" \
+  --rootfs /srv/atc-submission/rootfs
+```
+
+### 部署
+
+用已验证的应用镜像和固定 commit 的 `vision_process_compiler` 构建提交镜像。构建前初始化算法库的子模块，构建平台与应用镜像保持一致。
+
+```bash
+docker buildx build --load --platform linux/arm64 \
+  -f deploy/Dockerfile.submission \
+  --build-arg ATC_APP_IMAGE=atc-tools-service:tested \
+  --build-arg AIP_REVISION="$(git -C ../vision_process_compiler rev-parse HEAD)" \
+  --build-context aip=../vision_process_compiler \
+  -t atc-tools-submission:tested - < deploy/Dockerfile.submission
+```
+
+在 `lab.env` 中配置 `ATC_SUBMISSION_IMAGE`、`ATC_SUBMISSION_POLICY_FILE` 和 `ATC_SUBMISSION_ARCHIVE_DIR`。收集方用 JSON 配置各任务的 FP16 一致性门槛。例如 `{"classification":{"threshold":0.98}}` 启用分类，要求 FP16 一致性达到 98%。检测和实例分割还可以配置 `match_iou`，默认 0.5。每个提交版本保留入队时的规则。替换已挂载的策略文件后重建容器。
+
+归档目录需提前创建，并允许应用服务账号（UID 10001）写入。浏览器下载按账号授权，`ATC_SUBMISSION_COLLECTORS` 用逗号分隔具有归档读取权限的现有账号。Samba 可通过服务 UID 或对应的文件 ACL 向授权客户端提供只读访问。
+
+在支持非 root 用户命名空间、Bubblewrap 和 libseccomp 的 Linux 宿主机或 Linux 虚拟机上运行提交服务。保留应用所用的 Python 环境及厂商 Python、CANN 工具链。从构建镜像导出 `/opt/atc-submission-rootfs` 到受管理员控制的本地目录。设置 `ATC_SUBMISSION_ROOTFS` 为该目录、`ATC_SUBMISSION_POLICY` 为策略文件、`ATC_SUBMISSION_ARCHIVE` 为归档目录，并用 `ATC_SUBMISSION_AIP_REVISION` 记录算法库构建版本。由部署账号执行 `atc_service serve`。启动脚本会准备服务和执行 UID。
+
+`compose.submission.yaml` 适用于支持完整 Bubblewrap 嵌套隔离的现场容器运行时。本机 Docker Desktop 默认策略未通过命名空间探针，后续探针还遇到只读 `/proc/sys` 无法设置命名空间内的限制。可使用原生 Linux 或现场已审核的兼容运行时。启动后检查 `/readyz` 中的 `submission_sandbox`，失败原因见调度器日志。
+
+本机可用 `ATC_SIMULATE_COMPILE=1` 验证。ONNX 和 C++ 回调真实运行，页面显示模拟验收状态，正式交付包只在真机验收后生成。生产环境需准备 910B2 设备及 910B、310B 两个系列的 CANN 算子 kernel。SoC 配置表存在时，仍需确认对应 kernel 已安装。上线前用 910B2 真机跑通一次提交，检查四个 OM、FP16 的 Golden 判定和两份 910B2 性能报告。
+
+如果使用 CANN 8.5 镜像，可以检查 `$ASCEND_OPP_PATH/built-in/op_impl/ai_core/tbe/kernel/config` 是否同时包含 `ascend910b` 和 `ascend310b`。这一步可以提前发现缺少目标芯片算子包的问题。
+
+模拟服务可运行 `tests/service/submission_smoke.py`。使用 `ATC_SMOKE_URL` 指向测试服务，并通过 `ATC_SMOKE_USER_A`、`ATC_SMOKE_PASSWORD_A`、`ATC_SMOKE_USER_B` 和 `ATC_SMOKE_PASSWORD_B` 提供已创建的两个测试账号。

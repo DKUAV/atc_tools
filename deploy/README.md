@@ -159,3 +159,42 @@ To test a candidate wheel without replacing the full image:
   1. Import the final tested application image, update `ATC_APP_IMAGE` in `lab.env`, and recreate the container with the same data and SSH mounts.
   2. Verify `/readyz`, the original reproducer, and downloading a historical artifact.
   3. Archive the source commit, wheel checksum, base image digest, and final registry digest.
+
+## 5. Submission workbench
+
+### Local preview
+
+On Linux or WSL 2, start the preview from the repository with a Python environment that has `atc_tools[service]` installed and a prepared sandbox filesystem. The launcher uses a fresh local database and displays the temporary `demo` account password. Open the printed loopback URL and press Ctrl+C in the launch terminal to stop the preview. Use `--port` if the default port 18766 is occupied.
+
+```bash
+sudo bash scripts/run_submission_preview.sh \
+  --python "$PWD/.venv/bin/python" \
+  --rootfs /srv/atc-submission/rootfs
+```
+
+### Deployment
+
+Build the submission image from the tested application wheel and a pinned, initialized `vision_process_compiler` checkout. Use the same target platform as the application image.
+
+```bash
+docker buildx build --load --platform linux/arm64 \
+  -f deploy/Dockerfile.submission \
+  --build-arg ATC_APP_IMAGE=atc-tools-service:tested \
+  --build-arg AIP_REVISION="$(git -C ../vision_process_compiler rev-parse HEAD)" \
+  --build-context aip=../vision_process_compiler \
+  -t atc-tools-submission:tested - < deploy/Dockerfile.submission
+```
+
+Set `ATC_SUBMISSION_IMAGE`, `ATC_SUBMISSION_POLICY_FILE`, and `ATC_SUBMISSION_ARCHIVE_DIR` in `lab.env`. The policy file is an operator-authored JSON object with a `threshold` between zero and one for each accepted task type. Detection and instance segmentation accept a `match_iou` value greater than zero and at most one. The default matching threshold is 0.5. For example, `{"classification":{"threshold":0.98}}` enables classification with a 98% FP16 agreement requirement. Revisions retain the policy in effect when they were queued. Recreate the container after replacing the mounted policy file.
+
+The archive directory must exist and be writable by the application service account (UID 10001). The WebUI provides account-scoped links, and `ATC_SUBMISSION_COLLECTORS` adds read access to archived deliveries for a comma-separated list of existing accounts. To share the directory through Samba, grant authorized clients read-only access through the service UID or equivalent filesystem ACLs.
+
+Run the submission service on a Linux host or Linux VM with unprivileged user namespaces, Bubblewrap, and libseccomp. Use the application's Python environment and the same vendor Python and CANN toolchain as the service image. Export `/opt/atc-submission-rootfs` from the built image to a root-owned directory on that host. Set `ATC_SUBMISSION_ROOTFS` to that directory, `ATC_SUBMISSION_POLICY` to the policy JSON, `ATC_SUBMISSION_ARCHIVE` to the archive directory, and `ATC_SUBMISSION_AIP_REVISION` to the recorded build revision. Start the installed service with `atc_service serve` as the deployment operator. The launcher provisions the service and executor UIDs and keeps the API, scheduler, and algorithm execution under their designated accounts.
+
+`compose.submission.yaml` is available for a site runtime that supports Bubblewrap's full nested isolation. Docker Desktop's default profile failed the namespace setup probe during local testing. A second probe reached the namespace setup but could not write the per-namespace limit through Docker's read-only `/proc/sys`. Use native Linux or the site's approved compatible runtime. The scheduler reports `submission_sandbox` in `/readyz` after probing as the nonroot executor. Check the scheduler log if the probe fails.
+
+With `ATC_SIMULATE_COMPILE=1`, ONNX and the C++ callbacks run normally. Simulated acceptance is shown in the Web UI and has no production archive. For production, provision the 910B2 device and install CANN operator kernels for both the 910B and 310B families. Configuration tables for a SoC can be present even when its compiled kernels are missing. Test one submission and verify four OM files, the FP16 golden decision, and both 910B2 profiles before opening the workbench to submitters.
+
+For the CANN 8.5 image, inspect `$ASCEND_OPP_PATH/built-in/op_impl/ai_core/tbe/kernel/config`. It should contain both `ascend910b` and `ascend310b` before attempting the corresponding builds.
+
+An authenticated CPU smoke is available in `tests/service/submission_smoke.py`. Point `ATC_SMOKE_URL` at the simulated service and supply the provisioned browser accounts through `ATC_SMOKE_USER_A`, `ATC_SMOKE_PASSWORD_A`, `ATC_SMOKE_USER_B`, and `ATC_SMOKE_PASSWORD_B`.

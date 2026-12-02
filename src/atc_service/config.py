@@ -29,6 +29,10 @@ class Settings:
     compile_slots: int = 1
     scratch_bytes: int = 4 * 1024**3
     run_as_root: bool = False
+    submission_rootfs: Path | None = None
+    submission_policy: Path | None = None
+    submission_archive: Path | None = None
+    submission_collectors: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -79,6 +83,14 @@ class Settings:
             compile_slots=int(os.environ.get("ATC_COMPILE_SLOTS", 1)),
             scratch_bytes=int(os.environ.get("ATC_SCRATCH_BYTES", 4 * 1024**3)),
             run_as_root=os.environ.get("ATC_RUN_AS_ROOT") == "1",
+            submission_rootfs=_optional_path("ATC_SUBMISSION_ROOTFS"),
+            submission_policy=_optional_path("ATC_SUBMISSION_POLICY"),
+            submission_archive=_optional_path("ATC_SUBMISSION_ARCHIVE"),
+            submission_collectors=tuple(
+                name.strip()
+                for name in os.environ.get("ATC_SUBMISSION_COLLECTORS", "").split(",")
+                if name.strip()
+            ),
         )
 
     def __post_init__(self) -> None:
@@ -93,6 +105,16 @@ class Settings:
             raise ValueError("ATC_AMCT_TARGETS may contain 310B4 and 910B2.")
         if self.ascend_device is not None and self.ascend_device < 0:
             raise ValueError("The physical NPU device ID must be nonnegative.")
+        submission_paths = (
+            self.submission_rootfs,
+            self.submission_policy,
+            self.submission_archive,
+        )
+        if any(submission_paths) and (
+            not all(submission_paths)
+            or any(not path.is_absolute() for path in submission_paths if path)
+        ):
+            raise ValueError("Configure all three submission paths as absolute paths.")
         if (
             min(
                 self.max_upload_bytes,
@@ -121,6 +143,12 @@ class Settings:
         if self.simulate_compile:
             return {"id": "310b4-simulation", "target": "310B4", "simulated": True}
         return {"id": "310b4-float", "target": "310B4", "simulated": False}
+
+
+def _optional_path(name: str) -> Path | None:
+    """Read an optional absolute deployment path from the environment."""
+    value = os.environ.get(name)
+    return Path(value) if value else None
 
 
 def runtime_identity() -> str:

@@ -1,4 +1,5 @@
 import { inputSettings, mountDataset, renderInputSettings } from "./datasets.js";
+import { mountSubmissions } from "./submissions.js";
 import { bindDrop, droppedFiles, pickedFiles, preventFileNavigation } from "./uploads.js";
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,7 @@ const dataset = {
   validation: mountDataset($("validation-set"), "验证集", changed),
 };
 const retryDataset = mountDataset($("retry-dataset"), "验证集", () => { if (viewing) viewing.retryKey = undefined; });
+const submissions = mountSubmissions(api);
 
 function submissionKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -240,6 +242,9 @@ function resetForm() {
 
 function signInView(notice = "") {
   session = undefined;
+  submissions.reset();
+  $("workbench-switch").hidden = true;
+  $("submissions").hidden = true;
   busy = false;
   resetForm();
   $("history").replaceChildren();
@@ -267,7 +272,8 @@ async function enter(info) {
   $("session-loading").hidden = true;
   $("account-name").textContent = info.username;
   $("account").hidden = false;
-  $("workbench").hidden = false;
+  $("workbench-switch").hidden = false;
+  selectWorkbench(false);
   $("sign-in").hidden = true;
   const targets = new Set(info.workflow_presets.map((preset) => preset.target));
   $("target").replaceChildren(...Array.from(targets, (target) => new Option(target, target)));
@@ -275,6 +281,18 @@ async function enter(info) {
   loadPresets();
   await loadHistory();
 }
+
+function selectWorkbench(submission) {
+  $("submissions").hidden = !submission;
+  $("workbench").hidden = submission;
+  $("open-debug").setAttribute("aria-pressed", String(!submission));
+  $("open-submission").setAttribute("aria-pressed", String(submission));
+  if (submission) submissions.open(session);
+  else submissions.close();
+}
+
+$("open-debug").addEventListener("click", () => selectWorkbench(false));
+$("open-submission").addEventListener("click", () => selectWorkbench(true));
 
 async function loadHistory() {
   const activeSession = session;
@@ -631,7 +649,7 @@ $("login-form").addEventListener("submit", async (event) => {
 });
 
 $("logout").addEventListener("click", async () => {
-  if (!window.confirm("退出后，本次会话的文件将无法下载。正在执行的任务会继续，日志仍可查看。确定退出？")) return;
+  if (!window.confirm("退出后，调试文件将无法下载。任务会继续，提交归档仍可在下次登录时下载。确定退出？")) return;
   try {
     await api("/logout", { method: "POST" });
     signInView();

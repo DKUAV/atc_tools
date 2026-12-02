@@ -36,6 +36,52 @@
         <button type="submit" class="primary">登录</button>
       </form>
     </section>
+    <nav id="workbench-switch" class="workbench-switch" aria-label="工作台" hidden>
+      <button type="button" class="secondary" id="open-debug" aria-pressed="true">调试工作台</button>
+      <button type="button" class="secondary" id="open-submission" aria-pressed="false">提交工作台</button>
+    </nav>
+    <section id="submissions" class="submission-layout" aria-labelledby="submission-title" hidden>
+      <div class="page-head"><div class="page-title"><h1 id="submission-title">提交工作台</h1></div></div>
+      <p id="submission-status" class="notice" role="status" hidden></p>
+      <div class="work-grid">
+        <section class="panel configuration" aria-labelledby="submission-form-title">
+          <h2 id="submission-form-title">新建提交</h2>
+          <form id="submission-form">
+            <fieldset id="submission-fields">
+            <label>算法名称<input name="algorithm_name" maxlength="200" required></label>
+            <label>组别<input name="group" maxlength="200" required></label>
+            <label>联系人<input name="contact_name" maxlength="200" required></label>
+            <label>联系方式<input name="contact_details" maxlength="200" required></label>
+            <label>ONNX 模型<input type="file" name="model" accept=".onnx" required></label>
+            <ul id="submission-model-inputs" class="model-inputs" hidden></ul>
+            <div id="submission-shapes"></div>
+            <label>C++ 源文件<input type="file" name="source" accept=".cpp" required></label>
+            <label>校准集和验证集<input type="file" name="dataset" accept=".zip" required></label>
+            <label id="submission-revision-label" hidden>基于版本<input name="revision_label" readonly></label>
+            </fieldset>
+            <div class="section-head">
+              <button type="submit" class="primary">开始验收</button>
+              <button type="button" id="submission-clear-revision" class="quiet" hidden>作为独立提交</button>
+            </div>
+          </form>
+        </section>
+        <section class="panel configuration" aria-labelledby="submission-stages-title">
+          <div class="section-head">
+            <h2 id="submission-stages-title">验收流程</h2>
+            <button type="button" id="submission-refresh" class="quiet">刷新历史</button>
+          </div>
+          <label>历史提交<select id="submission-history"></select></label>
+          <ol id="submission-stages" class="submission-stages"></ol>
+          <div id="submission-agreement"></div>
+          <div class="section-head submission-actions">
+            <button type="button" id="submission-retry" class="secondary" hidden>重试失败阶段</button>
+            <button type="button" id="submission-revise" class="quiet" hidden>提交新版本</button>
+            <a id="submission-log" class="quiet" hidden download>下载日志</a>
+            <a id="submission-archive" class="primary" hidden>下载交付包</a>
+          </div>
+        </section>
+      </div>
+    </section>
     <div id="workbench" class="workbench-layout" hidden>
       <section class="panel history" aria-labelledby="history-title">
         <div class="section-head">
@@ -58,7 +104,7 @@
         </div>
       </section>
       <div class="page-head">
-        <div class="page-title"><h1>模型转换工作台</h1><p>上传 ONNX，配置并执行模型转换。</p></div>
+        <div class="page-title"><h1>调试工作台</h1><p>上传 ONNX，配置并执行模型转换。</p></div>
         <button type="button" id="new-model" class="secondary new-button"><span aria-hidden="true">+</span>新建转换</button>
       </div>
       <div class="work-grid">

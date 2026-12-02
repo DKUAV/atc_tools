@@ -1,4 +1,4 @@
-"""Schedule conversion jobs and supervise isolated Linux process groups."""
+"""Schedule debug and submission jobs and supervise their Linux process groups."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import signal
 import subprocess
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
@@ -737,6 +737,189 @@ def _execute(
     )
 
 
+def _execute_submission(
+    settings: Settings, store: Store, executor_uid: int, row: Row
+) -> None:
+    """Run a submission in the shared device slot and publish a verified archive."""
+    from atc_service.submissions import INPUTS, Submissions, publish_archive
+
+    submissions = Submissions(store)
+    directory = settings.data_dir / "runs" / f"submission-{row['id']}"
+    inputs, output = directory / "input", directory / "work"
+    stages = dict(row["stages"])
+    agreement = None
+    try:
+        if row["request"]["image"] != settings.runtime or row["request"].get(
+            "aip_revision", ""
+        ) != os.getenv("ATC_SUBMISSION_AIP_REVISION", ""):
+            raise ValueError("The submission toolchain changed. Submit a new revision.")
+        directory.mkdir(mode=0o710, exist_ok=True)
+        os.chown(directory, -1, executor_uid)
+        directory.chmod(0o710)
+        for folder in (inputs, output):
+            folder.mkdir(mode=0o700, exist_ok=True)
+        os.chown(inputs, -1, executor_uid)
+        inputs.chmod(0o750)
+        os.chown(output, executor_uid, executor_uid)
+        for purpose, name in INPUTS.items():
+            path = inputs / name
+            if not path.exists():
+                temporary = path.with_suffix(".incoming")
+                shutil.copyfile(
+                    settings.data_dir / "assets" / row["request"][purpose], temporary
+                )
+                temporary.replace(path)
+            os.chown(path, -1, executor_uid)
+            path.chmod(0o440)
+        request = inputs / "request.json"
+        request.unlink(missing_ok=True)
+        request.write_text(
+            json.dumps(
+                {
+                    **row["request"],
+                    "operation": "submission",
+                    "version": 1,
+                    "device": settings.ascend_device,
+                    "sandbox_root": str(settings.submission_rootfs),
+                    "sandbox_timeout": min(120, settings.timeout_seconds),
+                    "limit_bytes": settings.max_output_bytes,
+                    "scratch_bytes": settings.scratch_bytes,
+                }
+            ),
+            encoding="utf-8",
+        )
+        os.chown(request, -1, executor_uid)
+        request.chmod(0o440)
+        groups = sorted(
+            {
+                path.stat().st_gid
+                for path in (
+                    *Path("/dev").glob("davinci*"),
+                    Path("/dev/devmm_svm"),
+                    Path("/dev/hisi_hdc"),
+                )
+                if not row["request"]["simulated"]
+                and path.exists()
+                and path.stat().st_gid != 0
+            }
+        )
+        process = subprocess.Popen(
+            [
+                "setpriv",
+                f"--reuid={executor_uid}",
+                f"--regid={executor_uid}",
+                "--groups=" + ",".join(map(str, groups))
+                if groups
+                else "--clear-groups",
+                "--inh-caps=-all",
+                "--ambient-caps=-all",
+                "--no-new-privs",
+                "--",
+                "prlimit",
+                f"--fsize={settings.max_output_bytes}",
+                "--",
+                sys.executable,
+                "-I",
+                "-u",
+                "-m",
+                "atc_tools.executor",
+            ],
+            cwd=output,
+            env={
+                **os.environ,
+                "ATC_TASK_INPUT": str(inputs),
+                "ATC_TASK_OUTPUT": str(output),
+                "HOME": str(output),
+                "TMPDIR": str(output),
+                "ASCEND_PROCESS_LOG_PATH": str(output / "vendor-logs"),
+                "OMP_NUM_THREADS": "1",
+                "OPENBLAS_NUM_THREADS": "1",
+                "TE_PARALLEL_COMPILER": "2",
+                "OPENCV_IO_MAX_IMAGE_PIXELS": "16777216",
+            },
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        assert process.stdout is not None
+        log_path = directory / "submission.log"
+        deadline = monotonic() + settings.timeout_seconds
+        progress = output / "progress.json"
+        with process.stdout, ThreadPoolExecutor(max_workers=1) as collector:
+            capture = collector.submit(
+                _capture, process.stdout, log_path, settings.max_log_bytes
+            )
+            try:
+                while True:
+                    try:
+                        latest = json.loads(progress.read_text(encoding="utf-8"))
+                    except FileNotFoundError:
+                        latest = stages
+                    snapshot = {**stages, **latest}
+                    if snapshot != stages:
+                        stages = snapshot
+                        submissions.progress(row["id"], stages)
+                    total = 0
+                    for path in output.rglob("*"):
+                        try:
+                            info = path.lstat()
+                        except FileNotFoundError:
+                            continue
+                        if S_ISREG(info.st_mode):
+                            total += info.st_size
+                    if total > settings.scratch_bytes:
+                        raise ValueError("Submission exceeded the scratch space limit.")
+                    if process.poll() is not None:
+                        break
+                    if monotonic() >= deadline:
+                        raise ValueError("Submission exceeded the time limit.")
+                    sleep(0.25)
+            finally:
+                _stop_group(process)
+            capture.result()
+        if process.returncode != 0:
+            raise ValueError(
+                f"Execution exited with status {process.returncode}. See the submission log."
+            )
+        agreement = json.loads(
+            (output / "stages/compare/agreement.json").read_text(encoding="utf-8")
+        )
+        if not agreement["passed"]:
+            stages["profile"] = {"state": "skipped"}
+            stages["archive"] = {"state": "skipped"}
+            submissions.progress(row["id"], stages, "rejected", agreement=agreement)
+        elif row["request"]["simulated"]:
+            stages["archive"] = {"state": "skipped"}
+            submissions.progress(row["id"], stages, "verified", agreement=agreement)
+        else:
+            now = datetime.now(timezone.utc).isoformat()
+            stages["archive"] = {"state": "running", "started_at": now}
+            submissions.progress(row["id"], stages, agreement=agreement)
+            publish_archive(settings, submissions.archive_path(row), row, output)
+            stages["archive"].update(
+                state="succeeded", finished_at=datetime.now(timezone.utc).isoformat()
+            )
+            submissions.progress(row["id"], stages, "archived", agreement=agreement)
+    except (OSError, ValueError, RuntimeError) as error:
+        LOG.warning(
+            "submission_id=%s event=submission_failed error=%s", row["id"], error
+        )
+        if not stages:
+            stages["intake"] = {"state": "failed"}
+        for stage in stages.values():
+            if stage["state"] == "running":
+                stage.update(
+                    state="failed", finished_at=datetime.now(timezone.utc).isoformat()
+                )
+        submissions.progress(
+            row["id"], stages, "failed", agreement=agreement, error=str(error)
+        )
+    else:
+        shutil.rmtree(inputs, ignore_errors=True)
+        shutil.rmtree(output, ignore_errors=True)
+
+
 def _executor_checks(settings: Settings) -> Row:
     """Check installed executables and the configured device.
 
@@ -761,6 +944,42 @@ def _executor_checks(settings: Settings) -> Row:
     return checks
 
 
+def _submission_sandbox_ready(settings: Settings, executor_uid: int) -> bool:
+    """Probe the sandbox under the same nonroot UID used for submissions."""
+    try:
+        subprocess.run(
+            [
+                "setpriv",
+                f"--reuid={executor_uid}",
+                f"--regid={executor_uid}",
+                "--clear-groups",
+                "--inh-caps=-all",
+                "--ambient-caps=-all",
+                "--no-new-privs",
+                "--",
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys; from pathlib import Path; "
+                "from atc_tools.submission_sandbox import Sandbox; "
+                "Sandbox(Path(sys.argv[1]), 10, 1048576).probe()",
+                str(settings.submission_rootfs),
+            ],
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        details = (
+            error.stderr if isinstance(error, subprocess.CalledProcessError) else None
+        )
+        LOG.error("event=submission_sandbox_unavailable error=%s", details or error)
+        return False
+    return True
+
+
 def run_worker(settings: Settings) -> None:
     """Run one scheduler, sharing a single physical-device slot across NPU operations.
 
@@ -773,19 +992,31 @@ def run_worker(settings: Settings) -> None:
 
     store = Store(settings)
     with (settings.data_dir / "scheduler.lock").open("a") as lease:
+        from atc_service.submissions import Submissions
+
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         _recover(settings, store)
+        submissions = Submissions(store) if settings.submission_rootfs else None
+        if submissions is not None:
+            submissions.recover()
         slots = (
             ["cpu"] * settings.cpu_slots
             + ["compile"] * settings.compile_slots
             + ["device"]
+        )
+        submission_enabled = submissions is not None and submissions.available()
+        submission_ready = submission_enabled and _submission_sandbox_ready(
+            settings, 20000 + len(slots) - 1
         )
         running: dict[int, Future[None]] = {}
         due = monotonic()
         with ThreadPoolExecutor(max_workers=len(slots)) as pool:
             while True:
                 if monotonic() >= due:
-                    store.record_worker_status(_executor_checks(settings))
+                    checks = _executor_checks(settings)
+                    if submission_enabled:
+                        checks["submission_sandbox"] = submission_ready
+                    store.record_worker_status(checks)
                     store.clear_browser_files()
                     due = monotonic() + 5
                 for slot, lane in enumerate(slots):
@@ -801,4 +1032,18 @@ def run_worker(settings: Settings) -> None:
                         running[slot] = pool.submit(
                             _execute, settings, store, executor_uid, job
                         )
+                    elif (
+                        lane == "device"
+                        and submission_ready
+                        and submissions is not None
+                    ):
+                        submission = submissions.claim()
+                        if submission is not None:
+                            running[slot] = pool.submit(
+                                _execute_submission,
+                                settings,
+                                store,
+                                20000 + slot,
+                                submission,
+                            )
                 sleep(0.25)

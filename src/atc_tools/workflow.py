@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any, TypeVar
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -30,6 +30,20 @@ if not SCRIPTS.is_dir():  # Source checkout before wheel installation.
     SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 TOOL_ERRORS = (OSError, ValueError, RuntimeError, subprocess.CalledProcessError)
 T = TypeVar("T")
+
+
+def write_snapshot(path: Path, value: object) -> None:
+    """Atomically publish JSON with bounded retries for Windows sharing conflicts."""
+    temporary = path.with_suffix(".next")
+    temporary.write_text(json.dumps(value), encoding="utf-8")
+    for attempt in range(6):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 5:
+                raise
+            sleep(0.02 * (attempt + 1))
 
 
 def _shape_argument(tensors: list[Tensor]) -> str:
@@ -647,11 +661,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
             timing["started_at"] = stamp
         else:
             timing["finished_at"] = stamp
-        temporary = output / "progress.next"
-        temporary.write_text(
-            json.dumps({"stages": states, "times": times}), encoding="utf-8"
-        )
-        temporary.replace(output / "progress.json")
+        write_snapshot(output / "progress.json", {"stages": states, "times": times})
 
     def step(name: str, action: Callable[[], T]) -> T:
         """Run one stage and persist its outcome.

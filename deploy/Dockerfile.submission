@@ -1,0 +1,28 @@
+ARG ATC_APP_IMAGE=ubuntu:22.04
+FROM ubuntu:24.04 AS submission-rootfs
+
+# Install the public SDK build dependencies in a clean CPU-only filesystem.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      g++ libopencv-core-dev libopencv-imgproc-dev libopencv-imgcodecs-dev bubblewrap \
+    && rm -rf /var/lib/apt/lists/* \
+    && dpkg-query -W g++ libopencv-core-dev bubblewrap > /etc/atc-submission-toolchain \
+    && mkdir -p /work
+
+FROM submission-rootfs AS aip-build
+RUN apt-get update && apt-get install -y --no-install-recommends cmake libopencv-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=aip . /build/aip
+RUN cmake -S /build/aip -B /tmp/aip -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/opt/aip -DCMAKE_INSTALL_LIBDIR=lib \
+    && cmake --build /tmp/aip --parallel 2 \
+    && cmake --install /tmp/aip
+
+FROM ${ATC_APP_IMAGE} AS submission-service
+ARG AIP_REVISION
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap libseccomp2 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=submission-rootfs / /opt/atc-submission-rootfs/
+COPY --from=aip-build /opt/aip /opt/atc-submission-rootfs/opt/aip/
+ENV ATC_SUBMISSION_ROOTFS=/opt/atc-submission-rootfs
+ENV ATC_SUBMISSION_AIP_REVISION=${AIP_REVISION}
