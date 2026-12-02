@@ -27,6 +27,58 @@ class Tensor:
     dtype: np.dtype[np.generic]
 
 
+def rename_outputs(outputs: dict[str, Array], names: list[str]) -> dict[str, Array]:
+    """Map runtime output aliases to the expected model output names.
+
+    Parameters
+    ----------
+    outputs
+        Named runtime output arrays.
+    names
+        Output names in ONNX declaration order.
+
+    Returns
+    -------
+    dict[str, Array]
+        Arrays keyed by the ONNX output names in declaration order.
+
+    Raises
+    ------
+    ValueError
+        The runtime outputs cannot be mapped unambiguously.
+    """
+    exact = set(outputs) & set(names)
+
+    def is_alias(key: str, name: str) -> bool:
+        """Recognize the ATC ONNX operator:index:output descriptor."""
+        if key == name + ":0":
+            return True
+        operator, delimiter, index = key.removesuffix(":" + name).rpartition(":")
+        return bool(
+            key.endswith(":" + name)
+            and operator
+            and delimiter
+            and index.isascii()
+            and index.isdecimal()
+        )
+
+    normalized = {
+        name: [name]
+        if name in exact
+        else [key for key in outputs if key not in exact and is_alias(key, name)]
+        for name in names
+    }
+    if (
+        len(outputs) != len(names)
+        or any(len(matches) != 1 for matches in normalized.values())
+        or len({matches[0] for matches in normalized.values()}) != len(names)
+    ):
+        raise ValueError(
+            f"Cannot map OM output names {list(outputs)} to ONNX names {names}."
+        )
+    return {name: outputs[matches[0]] for name, matches in normalized.items()}
+
+
 def parse_pairs(items: list[str]) -> dict[str, str]:
     """Parse unique NAME=VALUE arguments.
 

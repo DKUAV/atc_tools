@@ -2,6 +2,7 @@ import { bindDrop, droppedFiles, pickedFiles } from "./uploads.js";
 
 const $ = (id) => document.getElementById(id);
 const supported = /\.(jpe?g|png|npy|bin)$/i;
+const imageFile = /\.(jpe?g|png)$/i;
 const modelDtypes = { FLOAT: "float32", FLOAT16: "float16", DOUBLE: "float64" };
 const rawTypes = ["float32", "float16", "float64", "uint8", "int8", "int16", "int32", "int64", "bool"];
 
@@ -26,6 +27,7 @@ export function mountDataset(container, title, changed) {
   container.append($("dataset-picker").content.cloneNode(true));
   const zone = container.querySelector(".upload-zone");
   const help = container.querySelector("[data-upload-help]");
+  const defaultHelp = help.textContent;
   const actions = container.querySelector(".picker-actions");
   const count = container.querySelector("[data-count]");
   const guidance = container.querySelector("[data-mapping]");
@@ -103,18 +105,22 @@ export function mountDataset(container, title, changed) {
       showCount("");
       showActions(false);
     },
-    show(visible, inputs) {
+    show(visible, inputs, imagesOnly = false) {
       container.hidden = !visible;
       if (!visible) showActions(false);
+      help.textContent = imagesOnly ? "点击选择或拖入 JPG、JPEG、PNG 图片或文件夹" : defaultHelp;
       guidance.hidden = inputs.length < 2;
       guidance.textContent = inputs.length > 1
-        ? `按输入分目录 input_0、input_1 等，同一样本的文件名主体相同。多选文件时用 sample.input_0.npy 这类命名。${inputs.map(({ name }, index) => `input_${index} = ${name}`).join("，")}`
+        ? `按输入分目录 input_0、input_1 等，同一样本的文件名主体相同。多选文件时用 sample.input_0.${imagesOnly ? "jpg" : "npy"} 这类命名。${inputs.map(({ name }, index) => `input_${index} = ${name}`).join("，")}`
         : "";
     },
     hasBinary() { return files.some(({ file }) => /\.bin$/i.test(file.name)); },
-    samples(inputCount, limit) {
+    samples(inputCount, limit, imagesOnly = false) {
       if (reading) throw new Error(`正在读取${title}。`);
       if (!files.length) throw new Error(`请添加${title}。`);
+      if (imagesOnly && files.some(({ file }) => !imageFile.test(file.name))) {
+        throw new Error(`使用 C++ 预处理时，${title}请提供 JPG、JPEG 或 PNG 图片。`);
+      }
       if (!inputCount || inputCount > 16) throw new Error("数据集工作流支持 1 到 16 个模型输入。");
       if (files.some(({ file }) => !file.size || file.size > limit || file.name.length > 200)) {
         throw new Error(`${title}包含空文件、超出大小限制的文件或过长文件名。`);

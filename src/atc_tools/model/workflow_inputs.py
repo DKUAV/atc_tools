@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from math import prod
 from pathlib import Path
 from typing import Any
@@ -317,6 +318,7 @@ def prepare_dataset(
     settings: dict[str, Any],
     destination: Path,
     limit_bytes: int,
+    preprocess: Callable[[list[Path]], dict[str, Array]] | None = None,
 ) -> list[Path]:
     """Prepare ordered samples once for all consumers of the dataset.
 
@@ -334,6 +336,8 @@ def prepare_dataset(
         Private directory receiving one NumPy file per prepared input.
     limit_bytes
         Maximum aggregate prepared tensor bytes.
+    preprocess
+        Optional sandboxed transformation of all files in one sample.
 
     Returns
     -------
@@ -360,9 +364,18 @@ def prepare_dataset(
             raise ValueError(f"Sample {position + 1} needs one file per model input.")
         folder = destination / f"{position:08d}"
         folder.mkdir(parents=True)
+        prepared = (
+            preprocess([sources[asset_id] for asset_id in sample])
+            if preprocess
+            else None
+        )
         for index, (asset_id, tensor) in enumerate(zip(sample, tensors, strict=True)):
             try:
-                array = prepare_tensor(sources[asset_id], tensor, index, settings)
+                array = (
+                    prepared[tensor.name]
+                    if prepared is not None
+                    else prepare_tensor(sources[asset_id], tensor, index, settings)
+                )
             except (OSError, ValueError, cv2.error) as error:
                 raise ValueError(
                     f"Sample {position + 1}, input {tensor.name}: {error}"

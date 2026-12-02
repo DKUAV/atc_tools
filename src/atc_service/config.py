@@ -142,6 +142,11 @@ class Settings:
         ):
             raise ValueError("The service resource limits must be positive.")
 
+    @property
+    def cpp_processing_enabled(self) -> bool:
+        """Return whether debug callbacks can run with the configured nonroot sandbox."""
+        return self.submission_rootfs is not None and not self.run_as_root
+
     def compile_preset(self) -> dict[str, str | bool]:
         """Return the enabled 310B4 preset.
 

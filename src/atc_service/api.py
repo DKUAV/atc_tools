@@ -87,6 +87,7 @@ class Job(BaseModel):
     retryable_steps: list[str] = Field(default_factory=list)
     parent_job_id: UUID | None = None
     validation_input_count: int = 0
+    cpp_processing: bool = False
 
 
 class LogPart(BaseModel):
@@ -878,6 +879,7 @@ def create_app(settings: Settings) -> FastAPI:
             "workflow_presets": [preset.public() for preset in presets.values()],
             "submission_enabled": submissions.available(),
             "submission_simulated": settings.simulate_compile,
+            "cpp_processing_enabled": settings.cpp_processing_enabled,
         }
 
     @app.post("/web/api/logout", status_code=204)
@@ -994,6 +996,8 @@ def create_app(settings: Settings) -> FastAPI:
         Job
             Accepted conversion and current stage state.
         """
+        if body.cpp and not settings.cpp_processing_enabled:
+            raise ResourceError(503, "The debug C++ sandbox is not configured.")
         preset = presets.get(body.preset)
         if preset is None:
             if body.model_dump(exclude_defaults=True).keys() != {"model_id", "preset"}:
@@ -1163,6 +1167,7 @@ def create_app(settings: Settings) -> FastAPI:
                 "retryable_steps": retryable,
                 "parent_job_id": workflow.get("parent_job_id") if workflow else None,
                 "validation_input_count": len(validation[0]) if validation else 0,
+                "cpp_processing": bool(workflow and workflow.get("cpp")),
             }
         )
 
@@ -1340,8 +1345,10 @@ def create_app(settings: Settings) -> FastAPI:
         session: Session,
         filename: Annotated[str, Query(min_length=5, max_length=200)],
     ) -> Asset:
-        """Accept one private source or dataset upload for a submission."""
-        if not submissions.available():
+        """Accept a session-owned dataset or C++ source for either workbench."""
+        if not submissions.available() and not (
+            purpose == "source" and settings.cpp_processing_enabled
+        ):
             raise ResourceError(503, "The submission workbench is not configured.")
         row = await save_upload(
             request,

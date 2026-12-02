@@ -511,6 +511,7 @@ def _execute(
             inputs / ("reference.zip" if action == "compare_outputs" else "model.onnx"),
         )
         primary = None
+        callback_sandbox = None
         if workflow is not None:
             workflow = {
                 **workflow,
@@ -518,6 +519,14 @@ def _execute(
                     : settings.max_calibration_samples
                 ],
             }
+            if cpp := workflow.get("cpp"):
+                if not settings.cpp_processing_enabled or executor_uid == 0:
+                    raise ValueError("The debug C++ sandbox is unavailable.")
+                shutil.copyfile(asset_dir / cpp["source_id"], inputs / "algorithm.cpp")
+                callback_sandbox = {
+                    "root": str(settings.submission_rootfs),
+                    "timeout": min(120, settings.timeout_seconds),
+                }
             _, own_outputs = store.job(job["owner"], job["id"])
             published.update(
                 {record["filename"]: record["size"] for record in own_outputs}
@@ -575,6 +584,7 @@ def _execute(
                     "phase": phase,
                     "executor_image": image_id,
                     "limit_bytes": settings.max_output_bytes,
+                    "callback_sandbox": callback_sandbox,
                 }
             ),
             encoding="utf-8",
@@ -1010,17 +1020,19 @@ def run_worker(settings: Settings) -> None:
             + ["device"]
         )
         submission_enabled = submissions is not None and submissions.available()
-        submission_ready = submission_enabled and _submission_sandbox_ready(
+        sandbox_configured = submission_enabled or settings.cpp_processing_enabled
+        sandbox_ready = sandbox_configured and _submission_sandbox_ready(
             settings, 20000 + len(slots) - 1
         )
+        submission_ready = submission_enabled and sandbox_ready
         running: dict[int, Future[None]] = {}
         due = monotonic()
         with ThreadPoolExecutor(max_workers=len(slots)) as pool:
             while True:
                 if monotonic() >= due:
                     checks = _executor_checks(settings)
-                    if submission_enabled:
-                        checks["submission_sandbox"] = submission_ready
+                    if sandbox_configured:
+                        checks["submission_sandbox"] = sandbox_ready
                     store.record_worker_status(checks)
                     store.clear_browser_files()
                     due = monotonic() + 5

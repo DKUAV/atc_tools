@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from atc_service.config import Settings
 from atc_service.store import ResourceError
+from atc_tools.submission_data import Task
 
 DATASET_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".npy", ".bin"})
 PositiveDimension = Annotated[int, Field(strict=True, ge=1, le=65536)]
@@ -55,6 +56,13 @@ class Preparation(Selection):
     )
 
 
+class CppProcessing(Selection):
+    """Select a session-owned callback source and its optional comparison task."""
+
+    source_id: UUID
+    task: Task | None = None
+
+
 class Conversion(Selection):
     """Select the model, preset, and inputs for one fixed workflow."""
 
@@ -68,6 +76,7 @@ class Conversion(Selection):
         default_factory=dict, max_length=16
     )
     preparation: Preparation = Field(default_factory=Preparation)
+    cpp: CppProcessing | None = None
 
 
 class Operation(Selection):
@@ -288,6 +297,15 @@ def resolve_workflow(body: Conversion, preset: Preset) -> dict[str, object]:
         raise ResourceError(
             422, "Provide a validation set when comparison or profiling is selected."
         )
+    if body.cpp:
+        if not (body.calibration or body.validation):
+            raise ResourceError(
+                422, "C++ processing requires calibration or validation images."
+            )
+        if body.compare and body.cpp.task is None:
+            raise ResourceError(
+                422, "Select a task type for C++ postprocessing comparison."
+            )
     prep = body.preparation
     if prep.values == "custom" and (not prep.mean or len(prep.mean) != len(prep.std)):
         raise ResourceError(
@@ -295,10 +313,13 @@ def resolve_workflow(body: Conversion, preset: Preset) -> dict[str, object]:
         )
     if len({len(sample) for sample in [*body.calibration, *body.validation]}) > 1:
         raise ResourceError(422, "Every sample needs the same number of model inputs.")
+    payload = body.model_dump(mode="json", exclude={"model_id", "preset"})
+    if body.cpp is None:
+        del payload["cpp"]
     return {
         "target": preset.target,
         "precision": preset.precision,
-        **body.model_dump(mode="json", exclude={"model_id", "preset"}),
+        **payload,
     }
 
 

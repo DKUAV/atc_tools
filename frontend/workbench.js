@@ -10,6 +10,7 @@ const apiRoot = "/web/api";
 const connectionError = "无法连接服务，请检查网络后重试。";
 const modelUpload = $("model-upload");
 const modelPicker = $("model");
+const cppPicker = $("cpp-picker");
 const stateText = {
   idle: "未开始", uploading: "上传中", queued: "排队中", running: "进行中",
   succeeded: "已完成", failed: "失败", cancelled: "已取消", pending: "未开始", skipped: "已跳过",
@@ -26,6 +27,7 @@ const outputLabels = {
 const terminal = new Set(["succeeded", "failed", "cancelled"]);
 let session;
 let model;
+let cppSource;
 let busy = false;
 let attemptKey;
 let preferredPrecision;
@@ -89,7 +91,10 @@ function choices() {
   const preset = selectedPreset();
   const compare = Boolean(preset?.checks && $("compare").checked);
   const profile = Boolean(preset?.checks && $("profile").checked);
-  return { preset, calibration: preset?.precision === "int8", validation: compare || profile, compare, profile };
+  const calibration = preset?.precision === "int8";
+  const validation = compare || profile;
+  const cppEnabled = Boolean(session?.cpp_processing_enabled && (calibration || validation));
+  return { preset, calibration, validation, compare, profile, cppEnabled, cpp: cppEnabled && Boolean(cppSource) };
 }
 
 function currentPlan(options) {
@@ -113,11 +118,14 @@ function configuration() {
   const options = choices();
   const inputs = model.inputs;
   const limit = session.max_upload_bytes;
-  const calibration = options.calibration ? dataset.calibration.samples(inputs.length, limit) : [];
-  const validation = options.validation ? dataset.validation.samples(inputs.length, limit) : [];
+  const calibration = options.calibration ? dataset.calibration.samples(inputs.length, limit, options.cpp) : [];
+  const validation = options.validation ? dataset.validation.samples(inputs.length, limit, options.cpp) : [];
+  const task = options.cpp && options.compare ? $("cpp-task").value : null;
+  if (task === "") throw new Error("请选择后处理任务类型。");
   const raw = options.calibration && dataset.calibration.hasBinary() || options.validation && dataset.validation.hasBinary();
   return { calibration, validation, compare: options.compare, profile: options.profile,
-    ...inputSettings(inputs, options.calibration || options.validation, raw) };
+    ...(options.cpp ? { cpp: { task } } : {}),
+    ...inputSettings(inputs, !options.cpp && (options.calibration || options.validation), raw) };
 }
 
 function changed() {
@@ -140,9 +148,16 @@ function refreshStart() {
   $("model-loading").hidden = !model || model.ready || model.failed;
   $("checks").hidden = !options.preset?.checks;
   $("checks-unavailable").hidden = options.preset?.target !== "910B2" || options.preset.checks;
-  dataset.calibration.show(options.calibration, inputs);
-  dataset.validation.show(options.validation, inputs);
-  $("preparation").hidden = !options.calibration && !options.validation;
+  dataset.calibration.show(options.calibration, inputs, options.cpp);
+  dataset.validation.show(options.validation, inputs, options.cpp);
+  $("cpp-options").hidden = !options.cppEnabled;
+  $("cpp-task-option").hidden = !options.cpp || !options.compare;
+  $("cpp-task").disabled = busy;
+  $("clear-cpp").hidden = !cppSource;
+  $("clear-cpp").disabled = busy;
+  $("cpp-file-name").hidden = !cppSource;
+  $("cpp-file-name").textContent = cppSource?.file.name || "";
+  $("preparation").hidden = options.cpp || (!options.calibration && !options.validation);
   $("padding").hidden = !["pad", "letterbox"].includes($("geometry").value);
   $("custom").hidden = $("values").value !== "custom";
   $("raw-bin").hidden = !(options.calibration && dataset.calibration.hasBinary() || options.validation && dataset.validation.hasBinary());
@@ -193,6 +208,8 @@ function resetForm() {
   resetModel();
   dataset.calibration.clear();
   dataset.validation.clear();
+  cppSource = undefined;
+  $("cpp-task").value = "";
   $("compare").checked = false;
   $("profile").checked = false;
   $("geometry").value = "keep";
@@ -381,10 +398,20 @@ function showVerification(job, view) {
   const verdict = $("accuracy-verdict");
   const summary = job.accuracy_summary;
   verdict.hidden = !summary;
+  const postprocess = $("postprocess-verdict");
+  postprocess.hidden = !summary?.postprocess;
   if (summary) {
     verdict.dataset.result = summary.simulated ? "simulated" : summary.passed ? "passed" : "failed";
     const label = summary.simulated ? "模拟精度报告" : summary.passed ? "精度对比通过" : "精度对比超出容差";
-    verdict.textContent = `${label} · ${summary.samples} 个样本`;
+    verdict.textContent = `${summary.postprocess ? "原始张量 · " : ""}${label} · ${summary.samples} 个样本`;
+  }
+  if (summary?.postprocess) {
+    const { scores, errors } = summary.postprocess;
+    const labels = { onnx_vs_om: "ONNX 与 OM", floating_om_vs_int8_om: "浮点 OM 与 INT8 OM" };
+    const details = Object.entries(scores).map(([pair, score]) => `${labels[pair]} ${(score * 100).toFixed(1)}%`);
+    if (summary.simulated && errors < summary.samples) details.push("已执行 ONNX 后处理（模拟模式）");
+    if (errors) details.push(`${errors} 个样本后处理失败，详情见日志`);
+    postprocess.textContent = ["后处理结果", ...details].join(" · ");
   }
   view.parent = job.parent_job_id;
   $("retry-parent").hidden = !view.parent;
@@ -393,7 +420,7 @@ function showVerification(job, view) {
   if (!steps.length || view.retrySteps === steps.join(",")) return;
   view.retrySteps = steps.join(",");
   const inputs = Array.from({ length: job.validation_input_count }, (_, index) => ({ name: model?.inputs?.[index]?.name || `输入 ${index + 1}` }));
-  retryDataset.show(true, inputs);
+  retryDataset.show(true, inputs, job.cpp_processing);
   const actions = steps.map((step) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -408,7 +435,7 @@ function showVerification(job, view) {
       try {
         const body = { step };
         if ($("retry-inputs").open) {
-          const samples = retryDataset.samples(inputs.length, session.max_upload_bytes);
+          const samples = retryDataset.samples(inputs.length, session.max_upload_bytes, job.cpp_processing);
           body.validation = await uploadSamples(samples, view.retryUploads ??= new Map(), activeSession);
         }
         if (viewing !== view || session !== activeSession) return;
@@ -534,6 +561,7 @@ function watchTask(id, label, filename, reuseInspection = false) {
   $("task-detail").hidden = false;
   $("task-message").hidden = true;
   $("accuracy-verdict").hidden = true;
+  $("postprocess-verdict").hidden = true;
   $("retry-panel").hidden = true;
   $("retry-parent").hidden = true;
   $("retry-inputs").open = false;
@@ -674,6 +702,21 @@ modelPicker.addEventListener("change", () => {
   modelPicker.value = "";
   if (files.length) void uploadModel(files);
 });
+cppPicker.addEventListener("atc-files", ({ detail }) => {
+  const file = detail.length === 1 ? detail[0] : null;
+  if (!file?.name.toLowerCase().endsWith(".cpp") || !file.size || file.size > session?.max_upload_bytes || file.name.length > 200) {
+    message("请添加一个大小在限制内的非空 .cpp 文件。");
+    return;
+  }
+  cppSource = { file };
+  message("");
+  changed();
+});
+$("clear-cpp").addEventListener("click", () => {
+  cppSource = undefined;
+  changed();
+  focusPicker(cppPicker);
+});
 preventFileNavigation();
 
 $("compile-form").addEventListener("submit", async (event) => {
@@ -684,6 +727,7 @@ $("compile-form").addEventListener("submit", async (event) => {
   const key = attemptKey ??= submissionKey();
   busy = true;
   const selected = model;
+  const source = cppSource;
   refreshStart();
   message("");
   try {
@@ -691,6 +735,13 @@ $("compile-form").addEventListener("submit", async (event) => {
     const uploaded = selected.uploaded ??= new Map();
     for (const role of ["calibration", "validation"]) {
       payload[role] = await uploadSamples(payload[role], uploaded, activeSession);
+    }
+    if (session !== activeSession) return;
+    if (payload.cpp) {
+      source.id ||= (await api(`/submission-files/source?${new URLSearchParams({ filename: source.file.name })}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: source.file,
+      })).id;
+      payload.cpp.source_id = source.id;
     }
     if (session !== activeSession) return;
     const job = await api("/conversions", {

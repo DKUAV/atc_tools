@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -21,8 +22,16 @@ import onnxruntime as ort
 
 from atc_tools.inference.compare import compare
 from atc_tools.model.onnx import inspect_onnx
-from atc_tools.model.tensor_io import Array, Tensor, read_outputs, save_outputs
+from atc_tools.model.tensor_io import (
+    Array,
+    Tensor,
+    read_outputs,
+    rename_outputs,
+    save_outputs,
+)
 from atc_tools.model.workflow_inputs import model_inputs, prepare_dataset
+from atc_tools.submission_data import Result, Task, agreement, decode_rgb_image
+from atc_tools.submission_sandbox import Sandbox
 from atc_tools.workflow_archive import pack_results, unpack_results
 
 SCRIPTS = Path(__file__).parent / "scripts"
@@ -273,6 +282,108 @@ def _compare_outputs(
     }
 
 
+@dataclass(frozen=True)
+class CppCallbacks:
+    """Compile and invoke one debug job's callbacks inside the submission sandbox."""
+
+    sandbox: Sandbox
+    source: Path
+    program: Path
+
+    def prepare(self, files: list[Path], tensors: list[Tensor]) -> dict[str, Array]:
+        """Prepare image inputs and return tensors verified by the sandbox decoder.
+
+        Parameters
+        ----------
+        files
+            Image files in model input order.
+        tensors
+            Concrete model input specifications.
+
+        Returns
+        -------
+        dict[str, Array]
+            Prepared tensors keyed by ONNX input name.
+
+        Raises
+        ------
+        ValueError
+            An image or callback result is invalid.
+        """
+        if not self.program.is_file():
+            print("Compiling sandboxed C++ callbacks.", flush=True)
+            self.sandbox.compile(self.source, self.program)
+        images = {}
+        for tensor, path in zip(tensors, files, strict=True):
+            if path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
+                raise ValueError("C++ preprocessing requires JPG, JPEG, or PNG inputs.")
+            if path.stat().st_size > 64 * 1024**2:
+                raise ValueError("C++ preprocessing image exceeds 64 MiB.")
+            images[tensor.name] = decode_rgb_image(path.read_bytes(), path.name)
+        result = self.sandbox.invoke(
+            self.program, images, self.program.parent, specs=tensors
+        )
+        if not isinstance(result, dict):
+            raise ValueError("Preprocessing did not return model input tensors.")
+        return result
+
+    def compare(
+        self,
+        task: Task,
+        onnx: dict[str, Array],
+        om: dict[str, Array] | None,
+        baseline: dict[str, Array] | None,
+    ) -> dict[str, object]:
+        """Compare structured predictions obtained from the same callback.
+
+        Parameters
+        ----------
+        task
+            Expected prediction variant.
+        onnx, om, baseline
+            Named model outputs. OM outputs are absent in simulation.
+
+        Returns
+        -------
+        dict[str, object]
+            Reference prediction details and available postprocessing scores.
+
+        Raises
+        ------
+        ValueError
+            A model output cannot be mapped or a callback result is invalid.
+        """
+
+        def predict(outputs: dict[str, Array]) -> Result:
+            """Decode one prediction in the configured variant using ONNX names."""
+            named = rename_outputs(outputs, list(onnx))
+            result = self.sandbox.invoke(
+                self.program, named, self.program.parent, task=task
+            )
+            if not isinstance(result, Result):
+                raise ValueError("Postprocessing did not return a prediction.")
+            return result
+
+        reference = predict(onnx)
+        report: dict[str, object] = {
+            "onnx": {
+                "class_id": reference.class_id,
+                "objects": len(reference.objects),
+                "mask_shape": list(reference.mask.shape)
+                if reference.mask is not None
+                else None,
+            }
+        }
+        if om is not None:
+            observed = predict(om)
+            report["onnx_vs_om"] = agreement(task, reference, observed, 0.5)
+            if baseline is not None:
+                report["floating_om_vs_int8_om"] = agreement(
+                    task, predict(baseline), observed, 0.5
+                )
+        return report
+
+
 def _accuracy(
     model: Path,
     om: Path,
@@ -285,6 +396,7 @@ def _accuracy(
     floating: Path | None = None,
     *,
     physical_device: int | None,
+    callbacks: CppCallbacks | None = None,
 ) -> None:
     """Compare the primary OM with CPU ONNX and, for INT8, a same-device baseline.
 
@@ -308,6 +420,8 @@ def _accuracy(
         Previously compiled same-device baseline for INT8.
     physical_device
         Host NPU device ID for both the primary and baseline OM.
+    callbacks
+        Optional C++ callbacks for the additional structured comparison.
     """
     int8 = workflow["precision"] == "int8"
     primary = scratch / "primary-outputs"
@@ -353,25 +467,31 @@ def _accuracy(
                 if not isinstance(array, np.ndarray):
                     raise ValueError(f"Expected a dense ONNX output for {name}.")
                 reference[name] = array
+            row: dict[str, Any] = {"sample": int(sample.name) + 1}
+            observed = floating_outputs = None
             if simulated:
-                rows.append(
-                    {
-                        "sample": int(sample.name) + 1,
-                        "cpu_outputs": {
-                            name: list(array.shape) for name, array in reference.items()
-                        },
-                    }
-                )
-                continue
-            observed = read_outputs(primary / sample.name)
-            row = {
-                "sample": int(sample.name) + 1,
-                "onnx_vs_om": _compare_outputs(reference, observed),
-            }
-            if int8:
-                row["floating_om_vs_int8_om"] = _compare_outputs(
-                    read_outputs(baseline / sample.name), observed
-                )
+                row["cpu_outputs"] = {
+                    name: list(array.shape) for name, array in reference.items()
+                }
+            else:
+                observed = read_outputs(primary / sample.name)
+                row["onnx_vs_om"] = _compare_outputs(reference, observed)
+                if int8:
+                    floating_outputs = read_outputs(baseline / sample.name)
+                    row["floating_om_vs_int8_om"] = _compare_outputs(
+                        floating_outputs, observed
+                    )
+            if callbacks is not None:
+                try:
+                    row["postprocess"] = callbacks.compare(
+                        workflow["cpp"]["task"], reference, observed, floating_outputs
+                    )
+                except TOOL_ERRORS as error:
+                    row["postprocess"] = {"error": str(error)[:1024]}
+                    print(
+                        f"Sample {row['sample']} postprocessing failed: {row['postprocess']['error']}",
+                        flush=True,
+                    )
             rows.append(row)
     except Exception as error:
         # ONNX Runtime exception classes are provided by the native extension.
@@ -398,12 +518,25 @@ def _write_accuracy(
         for name, value in row.items():
             if isinstance(value, dict) and "passed" in value:
                 failed[name] = failed.get(name, 0) + int(not value["passed"])
-    summary = {
+    summary: dict[str, Any] = {
         "simulated": simulated,
         "samples": len(rows),
         "failed": failed,
         "passed": None if simulated else bool(failed) and not any(failed.values()),
     }
+    predictions = [row["postprocess"] for row in rows if "postprocess" in row]
+    if predictions:
+        scores = {}
+        for pair in ("onnx_vs_om", "floating_om_vs_int8_om"):
+            values = [
+                prediction[pair] for prediction in predictions if pair in prediction
+            ]
+            if values:
+                scores[pair] = sum(values) / len(values)
+        summary["postprocess"] = {
+            "scores": scores,
+            "errors": sum("error" in prediction for prediction in predictions),
+        }
     destination.with_name("accuracy-summary.json").write_text(
         json.dumps(summary), encoding="utf-8"
     )
@@ -703,6 +836,16 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
         return
     metadata = inspect_onnx(model, require_embedded=True)
     tensors = model_inputs(metadata, workflow["shapes"])
+    callbacks = None
+    if workflow.get("cpp"):
+        config = request.get("callback_sandbox")
+        if config is None:
+            raise ValueError("The debug C++ sandbox is unavailable.")
+        callbacks = CppCallbacks(
+            Sandbox(Path(config["root"]), config["timeout"], limit),
+            inputs / "algorithm.cpp",
+            scratch / "callback-program",
+        )
 
     def prepare(role: str) -> list[Path]:
         """Prepare a dataset with the common transformation settings.
@@ -717,6 +860,12 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
         list[Path]
             Prepared samples in order.
         """
+
+        def prepare_images(files: list[Path]) -> dict[str, Array]:
+            """Route one named image sample through the configured callback."""
+            assert callbacks is not None
+            return callbacks.prepare(files, tensors)
+
         return prepare_dataset(
             inputs / "dataset",
             workflow[role],
@@ -724,6 +873,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
             workflow["preparation"],
             scratch / role,
             limit,
+            prepare_images if callbacks else None,
         )
 
     deployment = model
@@ -909,6 +1059,7 @@ def run_workflow(inputs: Path, output: Path, request: dict[str, Any]) -> None:
                         if (inputs / "baseline.om").is_file()
                         else None,
                         physical_device=physical_device,
+                        callbacks=callbacks,
                     ),
                 )
             else:

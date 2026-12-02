@@ -44,6 +44,10 @@ Calibration and validation use **the same input preparation configuration**. Use
 
 Apply dimensions before numerical treatment. Interpret fill values in the source value range. Validate all resulting tensors against the required model input shape and dtype. For a validation run, use the same prepared input for ONNX and the corresponding OM comparisons.
 
+When the nonroot callback sandbox is configured, users can attach one optional `.cpp` file to a workflow that uses calibration or validation data. The file uses the same `Preprocess` and `Postprocess` interfaces as the Submission Workbench. In this mode both datasets use JPEG or PNG images, and the callback supplies the transformations. Input grouping and concrete model input shapes still apply. [C++ contract](submission-workbench-requirements.md#c-submission-interface)
+
+With precision comparison enabled, select the prediction task type. The precision report retains raw tensor comparison and adds a per-sample prediction comparison between ONNX and OM, plus the floating-point OM baseline for INT8. It uses the same task-specific agreement metrics as the Submission Workbench and displays the mean over successful samples. Callback errors appear beside the raw results. Simulation runs the ONNX callback and labels its results as simulated. Profiling uses the prepared inputs and measures OM execution.
+
 ## Submission and delivery
 
 Enable **Start** after model inspection passes and all applicable settings and files are ready. Display the first actionable reason when submission is unavailable. Each accepted submission opens its task details and enables **Start** again so the user can queue another run with the same configuration. A user can follow the queue and execution stages, read logs, and download each output as it becomes available. A failed optional stage leaves a successfully produced OM available during the session.
