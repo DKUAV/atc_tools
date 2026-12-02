@@ -272,13 +272,16 @@ def check_dataset_workflow(alice: Browser, bob: Browser) -> None:
     calibration_png = put("sample.png", image.tobytes())
     calibration_bin = put("sample.bin", batch.tobytes())
     validation_npy = put("sample.npy", validation.getvalue())
+    bad = put("invalid.npy", b"invalid format")
     bob.call(f"/web/api/files/{validation_npy}", 404)
     body = {
         "model_id": inspection["input_id"],
         "preset": "910b2-int8",
         "compare": True,
         "profile": True,
-        "calibration": [[calibration_png], [calibration_bin]],
+        "calibration": [[calibration_png], [calibration_bin]]
+        + [[calibration_png]] * 14
+        + [[bad]] * 85,
         "validation": [[validation_npy]],
         "preparation": {
             "geometry": "pad",
@@ -326,9 +329,8 @@ def check_dataset_workflow(alice: Browser, bob: Browser) -> None:
     ]
     assert b"PK" == alice.call(f"/web/api/files/{outputs['profiling.zip']}")[:2]
     build = json.loads(alice.call(f"/web/api/files/{outputs['build.json']}"))
-    assert build["target"] == "Ascend910B2" and build["calibration_batches"] == 2
+    assert build["target"] == "Ascend910B2" and build["calibration_batches"] == 16
 
-    bad = put("invalid.npy", b"invalid format")
     headers["Idempotency-Key"] = uuid4().hex
     optional_failure = {
         **body,

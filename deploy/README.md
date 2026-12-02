@@ -67,6 +67,7 @@ All environment variables supported by `compose.yaml` are listed below (items ma
 | `ATC_MEMORY_BYTES` | `8589934592` | Container memory limit in bytes (default 8 GiB, `mem_limit`). |
 | `ATC_CPU_SLOTS` | `2` | Concurrent slots for CPU jobs (e.g. ONNX inspection, CPU inference). |
 | `ATC_COMPILE_SLOTS` | `1` | Concurrent slots for compilation/quantization jobs. |
+| `ATC_MAX_CALIBRATION_SAMPLES` | `16` | Positive limit for samples used by each service-managed AMCT calibration. The Debug Workbench uses the submitted sample order, and the Submission Workbench uses ascending numeric sample IDs. The limit applies only to calibration. |
 | `ATC_TIMEOUT_SECONDS` | `900` | Per-job execution timeout in seconds (default 15 minutes). |
 | `ATC_MAX_PENDING_JOBS` | `8` | Maximum queued pending jobs. |
 | `ATC_MAX_UPLOAD_BYTES` | `536870912` | Max single upload size in bytes (default 512 MiB). |
