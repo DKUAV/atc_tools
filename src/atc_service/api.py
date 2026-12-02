@@ -1,4 +1,4 @@
-"""Expose account-scoped HTTP endpoints for the first conversion workflow."""
+"""Expose account-scoped HTTP endpoints for the debug and submission workbenches."""
 
 import logging
 from codecs import getincrementaldecoder
@@ -28,6 +28,7 @@ from atc_service.sessions import (
     read_session,
 )
 from atc_service.store import FileRecord, ResourceError, Row, Store
+from atc_service.submissions import SubmissionRequest, Submissions
 from atc_service.workflows import (
     DATASET_EXTENSIONS,
     Conversion,
@@ -131,6 +132,7 @@ def create_app(settings: Settings) -> FastAPI:
         Application exposing the versioned API.
     """
     store = Store(settings)
+    submissions = Submissions(store)
     uploads = settings.data_dir / "uploads"
     assets = settings.data_dir / "assets"
     uploads.mkdir(parents=True, exist_ok=True)
@@ -363,6 +365,7 @@ def create_app(settings: Settings) -> FastAPI:
         filename: str,
         register: Callable[[FileRecord], Row],
         kind: Literal["onnx", "dataset"] = "onnx",
+        extensions: set[str] | None = None,
     ) -> Row:
         """Stream one allowed input file while enforcing size limits.
 
@@ -376,6 +379,8 @@ def create_app(settings: Settings) -> FastAPI:
             Register the completed file for the authenticated caller.
         kind
             Allowlist and stored asset kind for the input.
+        extensions
+            Explicit file extensions for a specialized upload route.
 
         Returns
         -------
@@ -387,8 +392,10 @@ def create_app(settings: Settings) -> FastAPI:
         HTTPException
             The upload has an invalid filename, media type, or size.
         """
-        extensions = {".onnx"} if kind == "onnx" else DATASET_EXTENSIONS
-        if Path(filename).suffix.lower() not in extensions or any(
+        allowed_extensions = extensions or (
+            {".onnx"} if kind == "onnx" else DATASET_EXTENSIONS
+        )
+        if Path(filename).suffix.lower() not in allowed_extensions or any(
             char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in filename
         ):
             raise HTTPException(
@@ -867,6 +874,8 @@ def create_app(settings: Settings) -> FastAPI:
             "csrf": session.csrf,
             **capabilities(session.owner),
             "workflow_presets": [preset.public() for preset in presets.values()],
+            "submission_enabled": submissions.available(),
+            "submission_simulated": settings.simulate_compile,
         }
 
     @app.post("/web/api/logout", status_code=204)
@@ -1316,6 +1325,74 @@ def create_app(settings: Settings) -> FastAPI:
             Registered file as an attachment.
         """
         return asset_download(session.owner, asset_id, session.id)
+
+    @app.post("/web/api/submission-files/{purpose}", status_code=201)
+    async def browser_submission_file(
+        purpose: Literal["source", "dataset"],
+        request: Request,
+        session: Session,
+        filename: Annotated[str, Query(min_length=5, max_length=200)],
+    ) -> Asset:
+        """Accept one private source or dataset upload for a submission."""
+        if not submissions.available():
+            raise ResourceError(503, "The submission workbench is not configured.")
+        row = await save_upload(
+            request,
+            filename,
+            lambda record: store.add_asset(session.owner, record, session.id),
+            "dataset",
+            {".cpp" if purpose == "source" else ".zip"},
+        )
+        return Asset.model_validate(row)
+
+    @app.post("/web/api/submissions", status_code=202)
+    def browser_submit(session: Session, body: SubmissionRequest) -> Row:
+        """Queue an immutable submission revision using the active session's uploads."""
+        return submissions.describe(submissions.enqueue(session, body), session.owner)
+
+    @app.get("/web/api/submissions")
+    def browser_submissions(session: Session) -> list[Row]:
+        """Browse recent revisions after a new login or within the current session."""
+        return [
+            submissions.describe(row, session.owner)
+            for row in submissions.history(session.owner)
+        ]
+
+    @app.get("/web/api/submissions/{identifier}")
+    def browser_submission(session: Session, identifier: UUID) -> Row:
+        """Show stage timing and verification results for an owned revision."""
+        return submissions.describe(
+            submissions.get(session.owner, identifier), session.owner
+        )
+
+    @app.post("/web/api/submissions/{identifier}/retry", status_code=202)
+    def browser_submission_retry(session: Session, identifier: UUID) -> Row:
+        """Resume a recoverable revision without changing its files or threshold."""
+        return submissions.describe(
+            submissions.retry(session.owner, identifier), session.owner
+        )
+
+    @app.get("/web/api/submissions/{identifier}/archive")
+    def browser_submission_archive(session: Session, identifier: UUID) -> FileResponse:
+        """Download the same complete archive that is available through Samba."""
+        row = submissions.get(session.owner, identifier)
+        path = submissions.archive_path(row)
+        if row["state"] != "archived" or not path.is_file():
+            raise ResourceError(404, "The submission delivery archive is unavailable.")
+        return FileResponse(
+            path, media_type="application/zip", filename=f"submission-{identifier}.zip"
+        )
+
+    @app.get("/web/api/submissions/{identifier}/log")
+    def browser_submission_log(session: Session, identifier: UUID) -> FileResponse:
+        """Read the bounded log belonging to one owned revision."""
+        submissions.get(session.owner, identifier)
+        path = (
+            settings.data_dir / "runs" / f"submission-{identifier}" / "submission.log"
+        )
+        if not path.is_file():
+            raise ResourceError(404, "The submission log is not available yet.")
+        return FileResponse(path, media_type="text/plain")
 
     web_dir = Path(__file__).with_name("web")
     app.mount("/web/static", StaticFiles(directory=web_dir), name="workbench-static")

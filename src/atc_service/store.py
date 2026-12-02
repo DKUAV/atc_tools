@@ -156,7 +156,18 @@ class Store:
                     if statement.strip():
                         db.execute(statement)
                 db.execute("PRAGMA user_version = 1")
-            elif version != 1:
+                version = 1
+            if version == 1:
+                schema = (
+                    files("atc_service")
+                    .joinpath("002_submissions.sql")
+                    .read_text(encoding="utf-8")
+                )
+                for statement in schema.split(";"):
+                    if statement.strip():
+                        db.execute(statement)
+                db.execute("PRAGMA user_version = 2")
+            elif version != 2:
                 raise RuntimeError("Unsupported service database version.")
 
     def issue_token(self, username: str) -> str:
@@ -1068,7 +1079,9 @@ class Store:
             rows = db.execute(
                 "SELECT a.id FROM assets a WHERE NOT a.cleared AND a.browser_session_id IN (SELECT value FROM json_each(?)) "
                 "AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.browser_session_id = a.browser_session_id "
-                "AND j.state IN ('queued', 'running')) LIMIT 100",
+                "AND j.state IN ('queued', 'running')) "
+                "AND NOT EXISTS (SELECT 1 FROM submission_inputs i JOIN submissions r ON r.id = i.submission_id "
+                "WHERE i.asset_id = a.id AND r.state IN ('queued', 'running', 'failed')) LIMIT 100",
                 (json.dumps([str(session["id"]) for session in sessions]),),
             ).fetchall()
             for row in rows:

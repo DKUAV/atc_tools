@@ -38,7 +38,7 @@ Distinguish a failed execution or profiling step from a completed comparison tha
 
 ## Dataset and golden output
 
-The ZIP contains a versioned dataset description and two directories. Each set groups inputs by sample ID. The dataset description declares the task type and its class mapping where applicable.
+The ZIP contains a versioned dataset description and two directories. Each set groups inputs by numeric sample ID and contains 1 to 128 samples. In `dataset.json`, set `version` to `1`, set `task` to `classification`, `detection`, `semantic_segmentation`, or `instance_segmentation`, and optionally supply a `classes` object keyed by numeric class IDs.
 
 ```text
 dataset.zip
@@ -70,9 +70,9 @@ Each `sample.json` maps ONNX input names to files in the sample directory. Inclu
 | Task type | Golden output |
 | --- | --- |
 | Classification | The final class ID for single-label classification. |
-| Object detection | The class and bounding box for each detected object in the comparison coordinate space. |
+| Object detection | An `objects` array with a `class_id` and `box_xyxy` for each object in the comparison coordinate space. |
 | Semantic segmentation | A referenced single-channel class-ID mask at the comparison resolution. |
-| Instance segmentation | A referenced annotation file with a class and a mask at the comparison resolution for each instance. The representation must support overlapping instances. |
+| Instance segmentation | An `annotations_file` reference to a JSON file with an `objects` array, or an inline `objects` array. Each instance has a `class_id` and `mask_file` referencing a binary PNG at the comparison resolution. Instance masks may overlap. |
 
 The algorithm team supplies the golden outputs from its original inference pipeline, such as a Torch model with its original preprocessing and post-processing. The platform measures agreement with those final outputs. The comparison primarily verifies the submitted pre- and post-processing as part of the converted inference pipeline. The platform computes agreement under its own evaluation policy. It displays the ONNX and INT8 results for diagnosis and uses only the 910B2 FP16 result for the agreement gate. A valid golden may describe an image with zero detections or instances. Spatial comparisons require golden outputs and predictions in the same coordinate space and at the same resolution for masks.
 
@@ -80,7 +80,7 @@ Reject incomplete input mappings, missing or invalid golden data, and references
 
 ## C++ submission interface
 
-The public V1 header is `include/atc_submission_v1.hpp` in the `atc_tools` repository. The uploaded source and the sandbox runner compile against the same header with C++17 and OpenCV. Submitters may use the platform-provided `vision_process_compiler` library (AIP). The public interface uses standard C++ and OpenCV types.
+The public V1 header is `include/atc_submission_v1.hpp` in the `atc_tools` repository. The uploaded source and the sandbox runner compile against the same header with C++17 and the OpenCV core, imgproc, and imgcodecs modules. Submitters may use the platform-provided `vision_process_compiler` library (AIP). The public interface uses standard C++ and OpenCV types.
 
 ```cpp
 namespace atc::submission::v1 {
@@ -144,7 +144,7 @@ Detection and instance segmentation can return empty vectors. Bounding boxes use
 
 ## C++ execution boundary
 
-Compile and execute uploaded C++ as untrusted code in a dedicated CPU sandbox. The sandbox has a bounded runtime, CPU, memory, process count, disk use, and output size. It receives only the current step's inputs and a private writable workspace. Network access, host credentials, service storage, other submissions, and NPU devices are outside its boundary. The platform runs CANN, OM inference, and `msprof` separately. Only the platform evaluator reads golden outputs and decides whether a submission passes.
+Compile and execute uploaded C++ as untrusted code in a dedicated CPU sandbox. The sandbox has a bounded runtime, CPU, memory, process count, disk use, and output size. The callback may create threads within its address space. A syscall filter blocks child processes so the callback stays within its process memory limit. It receives only the current step's inputs and a private writable workspace. Network access, host credentials, service storage, other submissions, and NPU devices are outside its boundary. The platform runs CANN, OM inference, and `msprof` separately. Only the platform evaluator reads golden outputs and decides whether a submission passes.
 
 ## Archive and access
 
@@ -171,9 +171,13 @@ Archives remain available after the originating browser session ends. The archiv
 | Isolation | Verify that the compiler and runner cannot access golden files, the network, NPU devices, or unrelated files. Verify that over-limit execution is stopped and reported. |
 | Archive | Verify the exported YAML, original inputs, complete datasets, target-specific OM files, reports, and checksums. Download through the archive link after a new login and compare the bytes with the Samba copy. Verify that an interrupted publication exposes no partial package at the final path. |
 
-## Design decisions to confirm
+## V1 implementation choices
 
-- Define the agreement metric, aggregation, and initial operator-configured threshold for each task type. Specify coordinate conventions, matching rules, ignored pixels or classes, and scoring for empty outputs.
-- Finalize the versioned dataset schema, supported tensor dtypes, compiler and library versions, runtime isolation implementation, and per-submission limits.
-- Confirm the CANN and AMCT presets for both targets and the `msprof` preset. The proposed profiling scope is both 910B2 OM variants with the same prepared inputs.
+- The V1 score is the mean of per-sample scores. Classification scores exact class agreement. Semantic segmentation averages IoU over class IDs present in either mask. Detection and instance segmentation greedily match same-class boxes or masks in descending IoU order, then divide the count of matched objects by the count of distinct matched or unmatched objects. Two empty object lists score one. The operator supplies a FP16 threshold for each enabled task type.
+- The V1 sandbox uses the C++17 and OpenCV toolchain in a read-only Linux filesystem with Bubblewrap. Check the selected host's namespace support and set the approved compiler and library versions and per-submission limits before rollout. [Deployment instructions](../../deploy/README.md#5-submission-workbench)
+- Both 910B2 variants use the same prepared inputs for profiling. The device slot serializes submission inference and profiling with debug jobs using the same device.
+
+## Deployment settings to confirm
+
+- Confirm the CANN and AMCT toolchain and the sandbox readiness probe on the target host.
 - Set the archive root and link mapping, recipient permissions, and retention period for complete archives and failed attempts.

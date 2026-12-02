@@ -253,3 +253,13 @@ button:disabled, select:disabled, input:disabled { cursor: default; opacity: .7;
   .start-row button { width: 100%; }
   .account { gap: .25rem; }
 }
+.workbench-switch { display: flex; gap: .5rem; margin: 0 0 1rem; }
+.workbench-switch [aria-pressed="true"] { font-weight: 700; border-color: currentColor; }
+.submission-layout .work-grid { align-items: start; }
+#submission-form, #submission-fields, .submission-stages { display: grid; gap: .75rem; }
+#submission-fields { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.submission-stages { padding-inline-start: 1.5rem; }
+.submission-stages li span { margin-inline-start: .75rem; }
+.submission-actions { flex-wrap: wrap; gap: .75rem; margin-block-start: 1rem; }
+#submission-agreement dl { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; }
+#submission-agreement dd { margin: 0; font-variant-numeric: tabular-nums; }

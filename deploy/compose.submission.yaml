@@ -1,0 +1,19 @@
+services:
+  app:
+    image: ${ATC_SUBMISSION_IMAGE:?Set the submission service image}
+    environment:
+      ATC_SUBMISSION_POLICY: /etc/atc-submission-policy.json
+      ATC_SUBMISSION_ARCHIVE: /delivery
+      ATC_SUBMISSION_COLLECTORS: ${ATC_SUBMISSION_COLLECTORS:-}
+    volumes:
+      - type: bind
+        source: ${ATC_SUBMISSION_POLICY_FILE:?Set the acceptance policy JSON path}
+        target: /etc/atc-submission-policy.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ATC_SUBMISSION_ARCHIVE_DIR:?Set the archive directory to share}
+        target: /delivery
+        bind:
+          create_host_path: false

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from zipfile import BadZipFile
 
 from google.protobuf.message import DecodeError
 
@@ -29,6 +30,17 @@ def main() -> int:
         request = json.loads((inputs / "request.json").read_text(encoding="utf-8"))
         if request["version"] != 1:
             raise ValueError("Unsupported task protocol.")
+        if request.get("operation") == "submission":
+            from atc_tools.submission_sandbox import Sandbox
+            from atc_tools.submission_workflow import run_submission
+
+            sandbox = Sandbox(
+                Path(request["sandbox_root"]),
+                request["sandbox_timeout"],
+                request["limit_bytes"],
+            )
+            run_submission(inputs, output, request, sandbox)
+            return 0
         if request.get("workflow") is not None:
             from atc_tools.workflow import run_workflow
 
@@ -99,6 +111,8 @@ def main() -> int:
         RuntimeError,
         DecodeError,
         subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        BadZipFile,
     ) as error:
         print(f"Task failed: {error}", flush=True)
         return 1
