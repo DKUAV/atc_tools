@@ -75,7 +75,7 @@ main { padding-block: clamp(1rem, 2.5vw, 1.8rem) 3rem; }
 .page-head .new-button:focus-visible { outline-color: #fff; }
 .page-head .new-button:disabled { color: #c8d3ec; opacity: .65; }
 .work-grid { display: grid; grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
-.execution-column { min-width: 0; }
+.execution-column { display: grid; gap: 1.2rem; min-width: 0; }
 .panel { min-width: 0; padding: clamp(1rem, 2.7vw, 1.5rem); border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 3px 14px #24416e0b; }
 .panel-heading { min-width: 0; gap: .6rem; }
 .section-icon { position: relative; display: grid; place-items: center; flex: none; width: 2.15rem; height: 2.15rem; border-radius: .65rem; color: var(--primary-ink); background: var(--primary-tint); }
@@ -168,9 +168,20 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 .task-logs pre { margin: .65rem 0 0; min-height: 9rem; max-height: clamp(14rem, 38vh, 28rem); padding: .85rem; overflow: auto; border-radius: 6px; background: #141d2f; color: #f5f7fa; font: .8125rem/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-logs pre:focus-visible { outline-offset: -3px; }
 .clipboard-buffer { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.downloads { display: flex; flex-wrap: wrap; gap: .4rem; }
-.downloads li { min-width: 0; max-width: 100%; }
-.downloads a { display: block; padding: .28rem .55rem; border-radius: 4px; background: var(--primary-tint); color: var(--primary-ink); font-size: .875rem; overflow-wrap: anywhere; }
+.execution-top { flex-wrap: wrap; gap: .65rem; }
+.execution-top > :last-child { margin-inline-start: auto; }
+.outputs .downloads { display: grid; gap: .4rem; margin-top: .75rem; }
+.output-file { display: flex; align-items: center; justify-content: space-between; gap: .6rem; min-width: 0; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--surface); }
+.output-file-info { display: grid; gap: .12rem; min-width: 0; overflow-wrap: anywhere; }
+.output-file-info .help { font-size: .8rem; }
+.download-button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; flex: none; padding: .35rem .65rem; min-height: 2.15rem; border: 1px solid #cbd7f3; border-radius: .55rem; color: var(--primary-ink); background: var(--primary-tint); font-size: .875rem; font-weight: 650; white-space: nowrap; }
+.download-button::before { content: ""; width: .8rem; height: .85rem; background: currentColor; clip-path: polygon(43% 0, 57% 0, 57% 59%, 82% 35%, 92% 45%, 50% 90%, 8% 45%, 18% 35%, 43% 59%); }
+.download-button:hover { color: var(--primary-ink); background: #e1e9ff; border-color: var(--primary); }
+.download-icon-button { position: relative; width: 2.75rem; height: 2.75rem; padding: 0; }
+.download-icon-button::before { transform: translateY(-.17rem); }
+.download-icon-button::after { content: ""; position: absolute; bottom: .66rem; width: .9rem; height: .3rem; border: solid currentColor; border-width: 0 1.5px 1.5px; border-radius: 0 0 .15rem .15rem; }
+.download-primary { color: #fff; background: var(--primary); border-color: var(--primary); }
+.download-primary:hover { color: #fff; background: var(--primary-ink); border-color: var(--primary-ink); }
 
 .history { grid-area: 2 / 1 / span 2 / 2; position: sticky; top: 1rem; padding: .95rem; }
 .history > .ant-card-body { display: flex; flex-direction: column; max-height: calc(100dvh - 4rem); }
@@ -205,8 +216,8 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 
 #submission-fields { display: grid; gap: .85rem; margin: 0; padding: 0; border: 0; min-width: 0; }
 #submission-status { margin: 0; }
-.submission-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
-#submission-detail :is(.submission-actions, .downloads):not(:has(> :not([hidden]))) { display: none; }
+.submission-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; }
+.submission-actions:not(:has(> :not([hidden]))) { display: none; }
 #submission-agreement { display: grid; }
 #submission-agreement dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; margin: .2rem 0 0; }
 #submission-agreement dl > div { display: grid; grid-template-rows: 1fr auto; padding: .55rem .6rem; border: 1px solid #e0e7f8; border-radius: .45rem; background: var(--surface); }

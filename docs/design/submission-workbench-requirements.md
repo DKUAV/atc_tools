@@ -160,7 +160,7 @@ Publish a single delivery ZIP per completed revision under a configurable, fixed
 - The agreement report with the golden comparison for each execution, the applied FP16 policy and decision, and the 910B2 profiling summary and raw `msprof` data.
 - A manifest with the submission ID and revision, applied toolchain versions, and file checksums.
 
-Archives remain available after the originating browser session ends. The archive platform provides a stable link to the completed package for authorized users. Operators can mount the same archive root for Samba access so recipients can retrieve the same files through either path. Publish only complete packages at their final paths and preserve earlier revisions when publishing a new one. Limit access to authorized submitters and collection recipients because packages contain contact details and original data.
+Archives remain available after the originating browser session ends. Authorized users can download the completed package beside the submission's workflow heading. The archive platform provides a stable link to the completed package. Operators can mount the same archive root for Samba access so recipients can retrieve the same files through either path. Publish only complete packages at their final paths and preserve earlier revisions when publishing a new one. Limit access to authorized submitters and collection recipients because packages contain contact details and original data.
 
 ## Acceptance scenarios
 
