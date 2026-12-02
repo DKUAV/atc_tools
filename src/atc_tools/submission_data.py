@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from stat import S_IFMT, S_IFREG
 from typing import Annotated, Literal, cast
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import cv2
 import numpy as np
@@ -91,29 +91,48 @@ class Result:
 class Dataset:
     """Read a bounded, named sample tree without extracting archive entries."""
 
-    def __init__(self, archive: ZipFile, limit: int) -> None:
+    def __init__(
+        self, archive: ZipFile, limit: int, *, validation: ZipFile | None = None
+    ) -> None:
         """Index the ZIP after validating entry paths and uncompressed limits.
 
         Parameters
         ----------
-        archive, limit
-            Open submission archive and total expanded byte budget.
+        archive : ZipFile
+            Open combined archive, or calibration archive when validation is supplied.
+        limit : int
+            Total expanded byte budget shared by both input sets.
+        validation : ZipFile or None, optional
+            Open validation archive containing the task description and golden data.
+
+        Raises
+        ------
+        ValueError
+            If any archive contains invalid paths, samples, or metadata.
         """
-        self.archive = archive
-        members = archive.infolist()
-        if len(members) > 8192 or sum(info.file_size for info in members) > limit:
+        sources: tuple[tuple[str | None, ZipFile], ...] = (
+            ((None, archive),)
+            if validation is None
+            else (("calibration", archive), ("validation", validation))
+        )
+        members = [
+            (split, source, info)
+            for split, source in sources
+            for info in source.infolist()
+        ]
+        if len(members) > 8192 or sum(info.file_size for _, _, info in members) > limit:
             raise ValueError("Dataset exceeds the file-count or expanded-size limit.")
-        self.files: set[str] = set()
+        self.files: dict[str, tuple[ZipFile, ZipInfo]] = {}
         seen: set[str] = set()
         self.samples: dict[str, list[str]] = {"calibration": [], "validation": []}
-        for info in members:
+        for split, source, info in members:
             name = info.filename.removesuffix("/")
             path = PurePosixPath(name)
             mode = S_IFMT(info.external_attr >> 16)
             if (
                 name in seen
                 or name != path.as_posix()
-                or not name
+                or not path.parts
                 or path.is_absolute()
                 or any(
                     part in {"..", "."} or any(c in part for c in "\\:\0")
@@ -123,10 +142,16 @@ class Dataset:
                 or (not info.is_dir() and mode not in {0, S_IFREG})
             ):
                 raise ValueError(f"Invalid dataset member {name!r}.")
+            if (
+                split is not None
+                and path.parts[0] != split
+                and not (split == "validation" and name == "dataset.json")
+            ):
+                raise ValueError(f"Unexpected member {name!r} in the {split} ZIP.")
             seen.add(name)
             if info.is_dir():
                 continue
-            self.files.add(name)
+            self.files[name] = (source, info)
             if name == "dataset.json":
                 continue
             if (
@@ -152,9 +177,11 @@ class Dataset:
 
     def read(self, name: str, limit: int = 64 * 1024**2) -> bytes:
         """Read one indexed file within its individual expanded-size limit."""
-        if name not in self.files or self.archive.getinfo(name).file_size > limit:
+        member = self.files.get(name)
+        if member is None or member[1].file_size > limit:
             raise ValueError(f"Missing or oversized dataset file {name!r}.")
-        return self.archive.read(name)
+        archive, info = member
+        return archive.read(info)
 
     def sample(self, split: str, name: str, inputs: set[str]) -> SampleInfo:
         """Validate the sample's named inputs and required golden declaration."""

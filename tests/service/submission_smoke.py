@@ -20,7 +20,7 @@ def main() -> None:
     browser.login(os.environ["ATC_SMOKE_USER_A"], os.environ["ATC_SMOKE_PASSWORD_A"])
     outsider.login(os.environ["ATC_SMOKE_USER_B"], os.environ["ATC_SMOKE_PASSWORD_B"])
     headers = {"X-ATC-CSRF": browser.csrf, "Content-Type": "application/octet-stream"}
-    assert b'id="submission-form"' in browser.call("/")
+    assert b'id="app"' in browser.call("/")
     session = json.loads(browser.call("/web/api/session"))
     assert session["submission_enabled"] and session["submission_simulated"]
     model = helper.make_model(
@@ -50,31 +50,35 @@ def main() -> None:
             headers,
         )
     )
-    dataset = BytesIO()
     ok, image = cv2.imencode(".png", np.asarray([[[0, 0, 255]]], dtype=np.uint8))
     assert ok
-    with ZipFile(dataset, "w") as archive:
-        archive.writestr("dataset.json", '{"version":1,"task":"classification"}')
-        for split in ("calibration", "validation"):
+    uploaded: dict[str, str] = {}
+    for split in ("calibration", "validation"):
+        dataset = BytesIO()
+        with ZipFile(dataset, "w") as archive:
             sample: dict[str, object] = {"inputs": {"pixels": "image.png"}}
             if split == "validation":
+                archive.writestr(
+                    "dataset.json", '{"version":1,"task":"classification"}'
+                )
                 sample["expected"] = {"class_id": 1}
             archive.writestr(f"{split}/001/sample.json", json.dumps(sample))
             archive.writestr(f"{split}/001/image.png", image.tobytes())
-    uploaded = json.loads(
-        browser.call(
-            "/web/api/submission-files/dataset?filename=dataset.zip",
-            201,
-            dataset.getvalue(),
-            headers,
-        )
-    )
+        uploaded[split] = json.loads(
+            browser.call(
+                f"/web/api/submission-files/{split}?filename={split}.zip",
+                201,
+                dataset.getvalue(),
+                headers,
+            )
+        )["id"]
     body = {
         "submission_id": str(uuid4()),
         "model": inspection["input_id"],
         "source": source["id"],
-        "dataset": uploaded["id"],
+        **uploaded,
         "algorithm_name": "Submission smoke",
+        "algorithm_version": "1.0.0",
         "group": "Smoke",
         "contact_name": "Test",
         "contact_details": "0001",
@@ -96,6 +100,7 @@ def main() -> None:
             if result["state"] == "failed":
                 print(browser.call(path + "/log").decode(errors="replace"))
             assert result["state"] == "verified", result
+            assert result["algorithm_version"] == "1.0.0"
             assert result["agreement"]["means"] == {
                 "onnx": 1.0,
                 "fp16_run": 1.0,

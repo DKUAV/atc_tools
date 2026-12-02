@@ -71,12 +71,15 @@ chmod 0640 "$ATC_SUBMISSION_POLICY"
 service=(setpriv --reuid=10001 --regid=10001 --clear-groups)
 caps=+setuid,+setgid,+chown,+dac_override,+fowner,+kill
 "${service[@]}" --no-new-privs -- "$python" -I - > "$preview/login" <<'PY'
+from importlib.resources import files
 from secrets import token_urlsafe
 
 from atc_service.config import Settings
 from atc_service.sessions import set_browser_password
 from atc_service.store import Store
 
+if not files("atc_service").joinpath("web", "dist", "index.html").is_file():
+    raise SystemExit("Build the WebUI first: npm --prefix frontend ci && npm --prefix frontend run build")
 store = Store(Settings.from_env())
 store.migrate()
 password = token_urlsafe(18)

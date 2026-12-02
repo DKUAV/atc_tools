@@ -1,6 +1,7 @@
-import { inputSettings, mountDataset, renderInputSettings } from "./datasets.js";
+import { drawTimeline, elapsedTime } from "./components.jsx";
+import { captureInputSettings, inputSettings, mountDataset, renderInputSettings } from "./datasets.js";
 import { mountSubmissions } from "./submissions.js";
-import { bindDrop, droppedFiles, pickedFiles, preventFileNavigation } from "./uploads.js";
+import { focusPicker, pickedFiles, preventFileNavigation } from "./uploads.js";
 
 const $ = (id) => document.getElementById(id);
 const apiRoot = "/web/api";
@@ -21,8 +22,11 @@ let session;
 let model;
 let busy = false;
 let attemptKey;
+let preferredPrecision;
 let viewing;
 let timer;
+let inspectionStage = { key: "inspect", title: "上传并检查 ONNX", state: "idle", label: stateText.idle };
+let executionStages = [];
 const dataset = {
   calibration: mountDataset($("calibration-set"), "校准集", changed),
   validation: mountDataset($("validation-set"), "验证集", changed),
@@ -63,26 +67,11 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-function elapsedTime(timing) {
-  const milliseconds = Date.parse(timing?.finished_at) - Date.parse(timing?.started_at);
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) return "";
-  if (milliseconds < 1000) return `${milliseconds} 毫秒`;
-  if (milliseconds < 60000) return `${(milliseconds / 1000).toFixed(1)} 秒`;
-  const seconds = Math.floor(milliseconds / 1000);
-  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
-}
-
-function showStage(stage, status, timing) {
-  const icon = $(`${stage}-icon`);
-  icon.className = `stage-icon ${status === "uploading" ? "running" : status}`;
-  icon.textContent = { queued: "·", succeeded: "✓", failed: "!", cancelled: "×" }[status] || "";
-  const label = $(`${stage}-state`);
-  label.dataset.state = status;
-  if (label.textContent !== stateText[status]) label.textContent = stateText[status];
-  const duration = $(`${stage}-duration`);
-  const text = status === "succeeded" ? elapsedTime(timing) : "";
-  if (duration.textContent !== text) duration.textContent = text;
-  duration.hidden = !text;
+function showStage(stage, state, timing) {
+  const update = { state, label: stateText[state], duration: state === "succeeded" ? elapsedTime(timing) : "" };
+  if (stage === "inspect") inspectionStage = { ...inspectionStage, ...update };
+  else executionStages = executionStages.map((item) => item.key === stage ? { ...item, ...update } : item);
+  drawTimeline("stages", [inspectionStage, ...executionStages]);
 }
 
 function selectedPreset() {
@@ -106,34 +95,11 @@ function currentPlan(options) {
 }
 
 function renderStages(stages, times = {}) {
-  const names = Object.keys(stageText).filter((stage) => stage in stages);
-  const list = $("stages");
-  if (list.dataset.names !== names.join(",")) {
-    while (list.children.length > 1) list.lastElementChild.remove();
-    for (const stage of names) {
-      const row = document.createElement("li");
-      const icon = document.createElement("span");
-      icon.id = `${stage}-icon`;
-      icon.setAttribute("aria-hidden", "true");
-      const title = document.createElement("span");
-      title.className = "stage-title";
-      title.textContent = stageText[stage];
-      const meta = document.createElement("span");
-      meta.className = "stage-meta";
-      const duration = document.createElement("span");
-      duration.id = `${stage}-duration`;
-      duration.className = "stage-duration";
-      const state = document.createElement("span");
-      state.id = `${stage}-state`;
-      state.className = "status-pill";
-      state.setAttribute("aria-live", "polite");
-      meta.append(duration, state);
-      row.append(icon, title, meta);
-      list.append(row);
-    }
-    list.dataset.names = names.join(",");
-  }
-  for (const stage of names) showStage(stage, stages[stage], times[stage]);
+  executionStages = Object.keys(stageText).filter((key) => key in stages).map((key) => ({
+    key, title: stageText[key], state: stages[key], label: stateText[stages[key]],
+    duration: stages[key] === "succeeded" ? elapsedTime(times[key]) : "",
+  }));
+  drawTimeline("stages", [inspectionStage, ...executionStages]);
 }
 
 function configuration() {
@@ -177,7 +143,6 @@ function refreshStart() {
   let hint = "";
   if (offline) hint = "网络恢复后可提交任务。";
   else if (submitting) hint = options.calibration || options.validation ? "正在上传数据并提交任务…" : "正在提交任务…";
-  else if (model?.submitted) hint = "已提交。可新建转换以使用另一份模型。";
   else if (!model) hint = "请选择本地 ONNX 文件。";
   else if (model.failed) hint = "模型检查失败，请更换文件后再试。";
   else if (!model.ready) hint = "等待模型检查通过。";
@@ -190,20 +155,10 @@ function refreshStart() {
   start.disabled = busy || Boolean(hint);
   start.setAttribute("aria-busy", String(submitting));
   const label = submitting ? "提交中…" : "开始执行";
-  if (start.textContent !== label) start.textContent = label;
+  if ($("start-label").textContent !== label) $("start-label").textContent = label;
   $("execution-plan").toggleAttribute("data-submitting", submitting);
   const hintElement = $("start-hint");
   if (hintElement.textContent !== hint) hintElement.textContent = hint;
-}
-
-function playLaunchCue() {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const cue = $("launch-cue");
-  for (const animation of cue.getAnimations?.({ subtree: true }) ?? []) {
-    animation.currentTime = 0;
-    animation.play();
-  }
-  cue.classList.add("is-playing");
 }
 
 function stopWatching() {
@@ -214,7 +169,7 @@ function stopWatching() {
   markCurrentTask();
 }
 
-function resetForm() {
+function resetModel() {
   stopWatching();
   model = undefined;
   attemptKey = undefined;
@@ -223,6 +178,12 @@ function resetForm() {
   $("model-inputs").hidden = true;
   $("model-name").hidden = true;
   $("task-detail").hidden = true;
+  renderInputSettings([]);
+  showStage("inspect", "idle");
+}
+
+function resetForm() {
+  resetModel();
   dataset.calibration.clear();
   dataset.validation.clear();
   $("compare").checked = false;
@@ -235,13 +196,12 @@ function resetForm() {
   $("std").value = "";
   $("basis").value = "raw";
   $("raw-bin").open = false;
-  renderInputSettings([]);
-  showStage("inspect", "idle");
   refreshStart();
 }
 
 function signInView(notice = "") {
   session = undefined;
+  preferredPrecision = undefined;
   submissions.reset();
   $("workbench-switch").hidden = true;
   $("submissions").hidden = true;
@@ -263,7 +223,13 @@ function signInView(notice = "") {
 function loadPresets() {
   const target = $("target").value;
   const presets = session.workflow_presets.filter((preset) => preset.target === target);
-  $("preset").replaceChildren(...presets.map((preset) => new Option(precisionText[preset.precision], preset.id)));
+  const select = $("preset");
+  select.replaceChildren(...presets.map((preset) => new Option(precisionText[preset.precision], preset.id)));
+  const choice = presets.find((preset) => preset.precision === preferredPrecision) ?? presets[0];
+  if (choice) {
+    select.value = choice.id;
+    preferredPrecision ??= choice.precision;
+  }
   changed();
 }
 
@@ -461,7 +427,8 @@ async function inspectResult(job, view) {
       $("model-inputs").replaceChildren(...rows);
       $("model-inputs").hidden = !rows.length;
       selected.inputs = metadata.inputs;
-      renderInputSettings(metadata.inputs);
+      renderInputSettings(metadata.inputs, selected.inputDraft);
+      delete selected.inputDraft;
       selected.ready = true;
     }
   }
@@ -660,29 +627,30 @@ $("logout").addEventListener("click", async () => {
 
 $("target").addEventListener("change", loadPresets);
 $("compile-form").addEventListener("input", (event) => {
-  if (!["model", "target"].includes(event.target.id) && event.target.type !== "file") changed();
+  const { id, type } = event.target;
+  if (id === "preset") preferredPrecision = selectedPreset()?.precision;
+  if (!["model", "target"].includes(id) && type !== "file") changed();
 });
 $("new-model").addEventListener("click", () => {
   resetForm();
   message("");
-  modelUpload.focus();
+  focusPicker(modelUpload);
 });
-$("compass").addEventListener("click", (event) => {
-  const compass = event.currentTarget;
-  const open = compass.getAttribute("aria-expanded") === "true";
-  compass.setAttribute("aria-expanded", String(!open));
-  $("compass-note").textContent = open ? "" : "发现隐藏补给。记得喝口水。";
-});
-$("toggle-history").addEventListener("click", (event) => {
-  const collapsed = $("workbench").toggleAttribute("data-history-collapsed");
-  const button = event.currentTarget;
-  const label = collapsed ? "展开历史任务" : "折叠历史任务";
-  button.setAttribute("aria-expanded", String(!collapsed));
-  button.setAttribute("aria-label", label);
-  button.title = label;
-  $("history-content").hidden = collapsed;
-  $("refresh").hidden = collapsed;
-});
+for (const button of document.querySelectorAll(".history-toggle")) {
+  const history = button.closest(".history");
+  const title = history.querySelector("h2").textContent;
+  const refresh = history.querySelector(".section-head > .quiet");
+  const content = $(button.getAttribute("aria-controls"));
+  button.addEventListener("click", () => {
+    const collapsed = history.closest(".workbench-layout").toggleAttribute("data-history-collapsed");
+    const label = `${collapsed ? "展开" : "折叠"}${title}`;
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    content.hidden = collapsed;
+    refresh.hidden = collapsed;
+  });
+}
 $("refresh").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
 $("retry-parent").addEventListener("click", () => {
   if (viewing?.parent) watchTask(viewing.parent, "转换任务", viewing.filename);
@@ -706,10 +674,12 @@ async function uploadModel(files) {
     message("请添加一个大小在限制内的非空 .onnx 文件。");
     return;
   }
-  resetForm();
+  const inputDraft = model?.ready ? captureInputSettings(model.inputs) : model?.inputDraft;
+  const uploaded = model?.uploaded;
+  resetModel();
   message("");
   busy = true;
-  model = { filename: file.name };
+  model = { filename: file.name, inputDraft, uploaded };
   $("model-name").textContent = file.name;
   $("model-name").hidden = false;
   showStage("inspect", "uploading");
@@ -735,41 +705,23 @@ async function uploadModel(files) {
   }
 }
 
-modelUpload.addEventListener("click", () => modelPicker.click());
+modelUpload.addEventListener("atc-files", ({ detail: files }) => void uploadModel(pickedFiles(files)));
 modelPicker.addEventListener("change", () => {
   const files = pickedFiles(modelPicker.files);
   modelPicker.value = "";
   if (files.length) void uploadModel(files);
 });
-bindDrop(modelUpload, async (transfer) => {
-  const activeSession = session;
-  try {
-    const files = await droppedFiles(transfer, false);
-    if (session === activeSession) await uploadModel(files);
-  } catch (error) {
-    if (session === activeSession) message(error.message);
-  }
-});
 preventFileNavigation();
-
-for (const eventName of ["animationend", "animationcancel"]) {
-  $("launch-cue").addEventListener(eventName, (event) => {
-    if (event.target === event.currentTarget && event.animationName === "launch-reveal") {
-      event.currentTarget.classList.remove("is-playing");
-    }
-  });
-}
 
 $("compile-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("start").disabled) return;
   const activeSession = session;
   const preset = $("preset").value;
-  attemptKey ??= submissionKey();
+  const key = attemptKey ??= submissionKey();
   busy = true;
   const selected = model;
   refreshStart();
-  playLaunchCue();
   message("");
   try {
     const payload = configuration();
@@ -779,11 +731,12 @@ $("compile-form").addEventListener("submit", async (event) => {
     }
     if (session !== activeSession) return;
     const job = await api("/conversions", {
-      method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": attemptKey },
+      method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       body: JSON.stringify({ model_id: selected.id, preset, ...payload }),
     });
     if (session !== activeSession) return;
-    model.submitted = true;
+    attemptKey = undefined;
+    renderStages(currentPlan(choices()));
     showStage("compile", job.state);
     watchTask(job.id, "编译", model.filename);
   } catch (error) {

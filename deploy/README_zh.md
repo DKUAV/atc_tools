@@ -164,6 +164,13 @@ curl -sS "http://127.0.0.1:8766/readyz"
 
 ### 本地预览
 
+使用 Node.js 22.12+ 或 24+，从仓库根目录构建 WebUI。以下命令可以在 PowerShell、Linux 或 WSL 运行。构建产物保存在 `src/atc_service/web/dist`，通过 WSL 启动同一份仓库时，可以直接使用 Windows 生成的产物。
+
+```text
+npm --prefix frontend ci
+npm --prefix frontend run build
+```
+
 在 Linux 或 WSL 2 中，从仓库目录启动预览。准备好安装了 `atc_tools[service]` 的 Python 环境和沙箱文件系统。脚本每次启动会创建独立的本地数据库，并打印临时 `demo` 账号密码。打开终端显示的本机地址，按 Ctrl+C 停止预览。如果默认端口 18766 已被占用，可用 `--port` 选择其他端口。
 
 ```bash
@@ -173,6 +180,8 @@ sudo bash scripts/run_submission_preview.sh \
 ```
 
 ### 部署
+
+打包服务版本时，先构建 WebUI，再执行 `uv build --wheel`。CI 会把前端静态文件放入 wheel，部署后由 FastAPI 离线提供。
 
 用已验证的应用镜像和固定 commit 的 `vision_process_compiler` 构建提交镜像。构建前初始化算法库的子模块，构建平台与应用镜像保持一致。
 

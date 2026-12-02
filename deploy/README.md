@@ -164,6 +164,13 @@ To test a candidate wheel without replacing the full image:
 
 ### Local preview
 
+Build the WebUI from the repository root with Node.js 22.12+ or 24+. The same commands work in PowerShell, Linux, and WSL. The build writes static files under `src/atc_service/web/dist`. A Windows build can be served directly from the same checkout in WSL.
+
+```text
+npm --prefix frontend ci
+npm --prefix frontend run build
+```
+
 On Linux or WSL 2, start the preview from the repository with a Python environment that has `atc_tools[service]` installed and a prepared sandbox filesystem. The launcher uses a fresh local database and displays the temporary `demo` account password. Open the printed loopback URL and press Ctrl+C in the launch terminal to stop the preview. Use `--port` if the default port 18766 is occupied.
 
 ```bash
@@ -173,6 +180,8 @@ sudo bash scripts/run_submission_preview.sh \
 ```
 
 ### Deployment
+
+Build the WebUI before running `uv build --wheel` for a service release. CI includes the static files in the wheel so the deployed FastAPI service can serve them offline.
 
 Build the submission image from the tested application wheel and a pinned, initialized `vision_process_compiler` checkout. Use the same target platform as the application image.
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from http.cookiejar import CookieJar
 from io import BytesIO
 from pathlib import Path
@@ -109,8 +110,11 @@ def main() -> None:
     alice, bob = Browser(), Browser()
     alice_name = os.environ["ATC_SMOKE_USER_A"]
     alice_password = os.environ["ATC_SMOKE_PASSWORD_A"]
-    assert b"workbench.js" in alice.call("/")
-    assert b"compile-form" in alice.call("/web/static/workbench.js")
+    html = alice.call("/")
+    assert b'id="app"' in html
+    entry = re.search(rb'src="(/web/static/assets/[^"/]+\.js)"', html)
+    assert entry, html
+    assert alice.call(entry[1].decode())
     alice.call("/web/api/session", 401)
     alice.call(
         "/web/api/login",

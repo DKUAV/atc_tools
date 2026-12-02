@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from secrets import compare_digest
+from secrets import compare_digest, token_urlsafe
 from sqlite3 import DatabaseError
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -228,9 +228,11 @@ def create_app(settings: Settings) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "no-referrer"
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-            )
+            policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+            style_nonce = getattr(request.state, "workbench_style_nonce", None)
+            if style_nonce:
+                policy += f"; style-src 'self' 'nonce-{style_nonce}'"
+            response.headers["Content-Security-Policy"] = policy
         route = getattr(request.scope.get("route"), "path", "unmatched")
         logger.info(
             "request_id=%s method=%s route=%s status=%s",
@@ -1328,7 +1330,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/web/api/submission-files/{purpose}", status_code=201)
     async def browser_submission_file(
-        purpose: Literal["source", "dataset"],
+        purpose: Literal["source", "dataset", "calibration", "validation"],
         request: Request,
         session: Session,
         filename: Annotated[str, Query(min_length=5, max_length=200)],
@@ -1394,18 +1396,41 @@ def create_app(settings: Settings) -> FastAPI:
             raise ResourceError(404, "The submission log is not available yet.")
         return FileResponse(path, media_type="text/plain")
 
-    web_dir = Path(__file__).with_name("web")
-    app.mount("/web/static", StaticFiles(directory=web_dir), name="workbench-static")
+    web_dir = Path(__file__).with_name("web") / "dist"
+    index = web_dir / "index.html"
+    if index.is_file():
+        app.mount(
+            "/web/static", StaticFiles(directory=web_dir), name="workbench-static"
+        )
 
     @app.get("/", include_in_schema=False)
-    def workbench() -> FileResponse:
-        """Serve the local conversion workbench.
+    def workbench(request: Request) -> HTMLResponse:
+        """Serve the built workbench with a nonce for Ant Design styles.
+
+        Parameters
+        ----------
+        request : Request
+            Incoming browser request whose CSP will authorize the styles.
 
         Returns
         -------
-        FileResponse
-            Workbench HTML with its same-origin asset references.
+        HTMLResponse
+            Workbench entry point with same-origin asset references.
+
+        Raises
+        ------
+        HTTPException
+            If the frontend has not been built for this installation.
         """
-        return FileResponse(web_dir / "index.html", media_type="text/html")
+        try:
+            html = index.read_text(encoding="utf-8")
+        except FileNotFoundError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Build the WebUI with npm --prefix frontend run build and restart the service.",
+            ) from error
+        nonce = token_urlsafe(24)
+        request.state.workbench_style_nonce = nonce
+        return HTMLResponse(html.replace("__ATC_STYLE_NONCE__", nonce))
 
     return app

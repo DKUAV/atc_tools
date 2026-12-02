@@ -1,0 +1,13 @@
+{
+  "name": "atc-workbench",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^22.12.0 || >=24.0.0" },
+  "scripts": { "build": "vite build" },
+  "dependencies": {
+    "antd": "6.7.2",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": { "vite": "7.3.8" }
+}

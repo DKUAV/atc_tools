@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
+from pydantic import ValidationError
 
 from atc_service.config import Settings
 from atc_service.sessions import (
@@ -52,11 +53,12 @@ def test_v1_database_upgrade_keeps_existing_accounts(tmp_path: Path) -> None:
         assert database.execute("SELECT username FROM accounts").fetchone() == {
             "username": "existing"
         }
-        assert database.execute("PRAGMA user_version").fetchone() == {"user_version": 2}
+        assert database.execute("PRAGMA user_version").fetchone() == {"user_version": 3}
     assert Submissions(store).history("existing") == []
 
 
-def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
+@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
+def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
     """Keep inputs across logout, snapshot the policy, and publish a complete ZIP."""
     policy = tmp_path / "policy.json"
     policy.write_text('{"classification": {"threshold": 0.9}}', encoding="utf-8")
@@ -71,7 +73,17 @@ def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
         submission_collectors=("collector",),
     )
     store = Store(settings)
-    store.migrate()
+    if split:
+        store.migrate()
+    else:
+        settings.data_dir.mkdir()
+        with closing(sqlite3.connect(settings.data_dir / "service.sqlite3")) as db:
+            for name in ("001_initial.sql", "002_submissions.sql"):
+                db.executescript(
+                    files("atc_service").joinpath(name).read_text(encoding="utf-8")
+                )
+            db.execute("PRAGMA user_version = 2")
+            db.commit()
     assets = settings.data_dir / "assets"
     assets.mkdir()
     service = Submissions(store)
@@ -79,7 +91,13 @@ def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
         _login(store, name) for name in ("alice", "bob", "collector")
     )
     uploaded = {}
-    for purpose, filename in INPUTS.items():
+    purposes = (
+        ("model", "source", "calibration", "validation")
+        if split
+        else ("model", "source", "dataset")
+    )
+    for purpose in purposes:
+        filename = INPUTS[purpose]
         identifier = uuid4()
         payload = filename.encode()
         (assets / str(identifier)).write_bytes(payload)
@@ -102,6 +120,7 @@ def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
             "submission_id": uuid4(),
             **uploaded,
             "algorithm_name": "sample",
+            **({"algorithm_version": " 001.02 "} if split else {}),
             "group": "lab",
             "contact_name": "owner",
             "contact_details": "001-234",
@@ -110,6 +129,28 @@ def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
     with pytest.raises(ResourceError):
         service.enqueue(bob, body)
     row = service.enqueue(alice, body)
+    if split:
+        assert service.describe(row, alice.owner)["algorithm_version"] == "001.02"
+        with pytest.raises(ResourceError, match="different inputs"):
+            service.enqueue(alice, body.model_copy(update={"algorithm_version": "v2"}))
+        request = body.model_dump()
+        for override in (
+            {"calibration": None},
+            {"validation": None},
+            {"dataset": uuid4()},
+            {"validation": body.calibration},
+        ):
+            with pytest.raises(ValidationError):
+                SubmissionRequest.model_validate({**request, **override})
+    else:
+        with store.connect(write=True) as db:
+            db.execute(
+                "UPDATE submissions SET request = json_remove(request, '$.calibration', '$.validation', '$.algorithm_version') WHERE id = ?",
+                (row["id"],),
+            )
+        store.migrate()
+        row = service.get(alice.owner, row["id"])
+        assert service.describe(row, alice.owner)["algorithm_version"] is None
     assert service.enqueue(alice, body)["id"] == row["id"]
     next_row = service.enqueue(
         alice,
@@ -163,8 +204,17 @@ def test_revision_lifecycle_and_archive(tmp_path: Path) -> None:
             "models/910B2-int8.om",
             "models/310B4-int8.om",
         }
-        assert archive.read("dataset.zip") == b"dataset.zip"
-        assert b'contact_details: "001-234"' in archive.read("submission.yaml")
+        for purpose in purposes:
+            filename = INPUTS[purpose]
+            assert archive.read(filename) == filename.encode()
+        for purpose in {"dataset", "calibration", "validation"} - set(purposes):
+            assert INPUTS[purpose] not in manifest["files"]
+        metadata = archive.read("submission.yaml")
+        assert b'contact_details: "001-234"' in metadata
+        if split:
+            assert b'algorithm_version: "001.02"' in metadata
+        else:
+            assert b"algorithm_version:" not in metadata
         for name, digest in manifest["files"].items():
             assert sha256(archive.read(name)).hexdigest() == digest
     service.progress(row["id"], {}, "archived", agreement={"passed": True})

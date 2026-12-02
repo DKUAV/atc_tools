@@ -5,3 +5,5 @@ work
 patches
 dist/
 atc-bundle/
+frontend/node_modules/
+/src/atc_service/web/
