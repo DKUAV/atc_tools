@@ -1028,7 +1028,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/web/api/tasks")
     def browser_tasks(session: Session) -> list[BrowserTask]:
-        """List the latest browser tasks belonging to the active account.
+        """List recent browser tasks, folding completed inspections into conversions.
 
         Parameters
         ----------
@@ -1045,6 +1045,11 @@ def create_app(settings: Settings) -> FastAPI:
                 "SELECT j.id, a.filename, j.operation, j.preset, j.state, j.created_at "
                 "FROM jobs j JOIN assets a ON a.id = j.input_id "
                 "WHERE j.owner = ? AND j.browser_session_id IS NOT NULL "
+                "AND (j.operation != 'inspect_onnx' OR j.state != 'succeeded' "
+                "OR NOT EXISTS (SELECT 1 FROM jobs conversion "
+                "WHERE conversion.owner = j.owner AND conversion.input_id = j.input_id "
+                "AND conversion.browser_session_id = j.browser_session_id "
+                "AND conversion.operation = 'compile_om' AND conversion.created_at >= j.created_at)) "
                 "ORDER BY j.created_at DESC, j.id DESC LIMIT 50",
                 (session.owner,),
             ).fetchall()
