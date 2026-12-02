@@ -1,5 +1,6 @@
 import { drawTimeline, elapsedTime } from "./components.jsx";
 import { captureInputSettings, inputSettings, mountDataset, renderInputSettings } from "./datasets.js";
+import { createStageLog } from "./stage-logs.js";
 import { mountSubmissions } from "./submissions.js";
 import { focusPicker, pickedFiles, preventFileNavigation } from "./uploads.js";
 
@@ -10,6 +11,7 @@ const modelUpload = $("model-upload");
 const modelPicker = $("model");
 const logWindow = $("logs");
 const logResize = $("log-resize");
+const logTabs = $("log-tabs");
 const stateText = {
   idle: "未开始", uploading: "上传中", queued: "排队中", running: "进行中",
   succeeded: "已完成", failed: "失败", cancelled: "已取消", pending: "未开始", skipped: "已跳过",
@@ -494,8 +496,10 @@ async function refreshTask(view) {
     if (view.attempt !== job.attempt_id) {
       view.attempt = job.attempt_id;
       view.offset = 0;
-      view.log = "";
-      showLog("等待日志…");
+      view.logs = createStageLog(Object.keys(stageText));
+      view.logReady = false;
+      view.logFinished = false;
+      renderLogView(view);
       logStatus("");
     }
     const part = await api(`/tasks/${view.id}/logs?offset=${view.offset}`);
@@ -507,8 +511,11 @@ async function refreshTask(view) {
     const additionalLog = part.next_offset > view.offset;
     const hasMore = part.has_more ?? additionalLog;
     view.offset = part.next_offset;
-    if (additionalLog) view.log += part.text;
-    showLog(view.log || (terminal.has(job.state) ? "暂无日志。" : "等待日志…"), !hasMore && Boolean(view.log));
+    if (additionalLog) view.logs.append(part.text);
+    view.logStates = job.stages;
+    view.logReady = !hasMore;
+    view.logFinished = terminal.has(job.state);
+    renderLogView(view);
     if (!terminal.has(job.state) || hasMore) {
       timer = setTimeout(() => refreshTask(view), hasMore ? 150 : 900);
     } else {
@@ -523,7 +530,8 @@ async function refreshTask(view) {
 
 function watchTask(id, label, filename, reuseInspection = false) {
   stopWatching();
-  viewing = { id, filename, reuseInspection, offset: 0, attempt: null, log: "" };
+  viewing = { id, filename, reuseInspection, offset: 0, attempt: null,
+    logStage: "all", logs: createStageLog(Object.keys(stageText)) };
   $("task-title").textContent = `${label} · ${filename}`;
   $("task-detail").hidden = false;
   $("task-message").hidden = true;
@@ -534,8 +542,9 @@ function watchTask(id, label, filename, reuseInspection = false) {
   retryDataset.clear();
   $("cancel").hidden = true;
   $("task-logs").hidden = false;
-  showLog("等待日志…");
-  $("logs").scrollTop = 0;
+  logTabs.scrollLeft = 0;
+  renderLogView(viewing);
+  logWindow.scrollTop = 0;
   logStatus("");
   markCurrentTask();
   if (!$("history").querySelector('[aria-current="true"]')) {
@@ -550,6 +559,65 @@ function showLog(text, ready = false) {
   $("copy-log").disabled = !ready;
   $("download-log").disabled = !ready;
 }
+
+function renderLogView(view) {
+  const stages = Object.entries(stageText).filter(([stage]) => view.logs.text(stage) || view.logStage === stage);
+  const entries = [["all", "全部"], ...stages].map(([stage, label]) => [stage, label, view.logStates?.[stage] === "failed"]);
+  const signature = JSON.stringify(entries);
+  if (view.logTabSignature !== signature) {
+    const focusedStage = logTabs.contains(document.activeElement) ? document.activeElement.dataset.logStage : undefined;
+    const tabs = entries.map(([stage, label, failed]) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.id = `log-stage-${stage}`;
+      tab.className = "log-tab";
+      tab.textContent = label;
+      tab.dataset.logStage = stage;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", "logs");
+      if (failed) {
+        tab.dataset.failed = "";
+        tab.setAttribute("aria-label", `${label}（失败）`);
+      }
+      return tab;
+    });
+    logTabs.replaceChildren(...tabs);
+    logTabs.hidden = tabs.length === 1;
+    view.logTabSignature = signature;
+    if (focusedStage) tabs.find((tab) => tab.dataset.logStage === focusedStage)?.focus({ preventScroll: true });
+  }
+  for (const tab of logTabs.children) {
+    const selected = tab.dataset.logStage === view.logStage;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  }
+  if (logTabs.hidden) logWindow.removeAttribute("role");
+  else logWindow.setAttribute("role", "tabpanel");
+  logWindow.setAttribute("aria-labelledby", logTabs.hidden ? "logs-title" : `log-stage-${view.logStage}`);
+  const text = view.logs.text(view.logStage);
+  showLog(text || (view.logFinished ? "暂无日志。" : "等待日志…"), view.logReady && Boolean(text));
+}
+
+logTabs.addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-log-stage]");
+  if (!tab || !viewing || viewing.logStage === tab.dataset.logStage) return;
+  viewing.logStage = tab.dataset.logStage;
+  renderLogView(viewing);
+  logWindow.scrollTop = 0;
+  logStatus("");
+});
+
+logTabs.addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = [...logTabs.children];
+  const current = tabs.indexOf(event.target);
+  if (current < 0) return;
+  const next = { ArrowLeft: (current - 1 + tabs.length) % tabs.length,
+    ArrowRight: (current + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+  event.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+});
 
 function logHeightRange() {
   const min = Math.ceil(parseFloat(getComputedStyle(logWindow).minHeight));
@@ -619,23 +687,27 @@ async function copyText(text) {
 
 $("copy-log").addEventListener("click", async () => {
   const view = viewing;
-  if (!view?.log) return;
+  const stage = view?.logStage;
+  const text = view?.logs.text(stage);
+  if (!text) return;
   let result = "日志已复制。";
   try {
-    await copyText(view.log);
+    await copyText(text);
   } catch {
     result = "浏览器未允许复制。可下载日志或手动选中复制。";
   }
-  if (view === viewing) logStatus(result);
+  if (view === viewing && stage === view.logStage) logStatus(result);
 });
 
 $("download-log").addEventListener("click", () => {
   const view = viewing;
-  if (!view?.log) return;
-  const url = URL.createObjectURL(new Blob([view.log], { type: "text/plain;charset=utf-8" }));
+  const text = view?.logs.text(view.logStage);
+  if (!text) return;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `atc-task-${view.id}.log`;
+  const suffix = view.logStage === "all" ? "" : `-${view.logStage}`;
+  link.download = `atc-task-${view.id}${suffix}.log`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
