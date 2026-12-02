@@ -146,29 +146,19 @@ class Store:
                 )
         with self.connect(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()["user_version"]
-            if version == 0:
-                schema = (
-                    files("atc_service")
-                    .joinpath("001_initial.sql")
-                    .read_text(encoding="utf-8")
-                )
-                for statement in schema.split(";"):
-                    if statement.strip():
-                        db.execute(statement)
-                db.execute("PRAGMA user_version = 1")
-                version = 1
-            if version == 1:
-                schema = (
-                    files("atc_service")
-                    .joinpath("002_submissions.sql")
-                    .read_text(encoding="utf-8")
-                )
-                for statement in schema.split(";"):
-                    if statement.strip():
-                        db.execute(statement)
-                db.execute("PRAGMA user_version = 2")
-            elif version != 2:
+            migrations = (
+                "001_initial.sql",
+                "002_submissions.sql",
+                "003_submission_datasets.sql",
+            )
+            if not 0 <= version <= len(migrations):
                 raise RuntimeError("Unsupported service database version.")
+            for target, name in enumerate(migrations[version:], start=version + 1):
+                schema = files("atc_service").joinpath(name).read_text(encoding="utf-8")
+                for statement in schema.split(";"):
+                    if statement.strip():
+                        db.execute(statement)
+                db.execute(f"PRAGMA user_version = {target}")
 
     def issue_token(self, username: str) -> str:
         """Provision an account and issue one bearer token.

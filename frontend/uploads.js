@@ -34,6 +34,10 @@ export function pickedFiles(files) {
   return Array.from(files, (file) => ({ file, path: file.webkitRelativePath || file.name }));
 }
 
+export function focusPicker(picker) {
+  picker.querySelector('[role="button"]').focus();
+}
+
 async function appendEntry(entry, path, result) {
   if (entry.isFile) {
     const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
@@ -49,7 +53,7 @@ async function appendEntry(entry, path, result) {
   }
 }
 
-export async function droppedFiles(transfer, allowDirectories = true) {
+export async function droppedFiles(transfer) {
   // Capture the entries while the drop event's data store is readable.
   const items = Array.from(transfer.items).filter((item) => item.kind === "file");
   const sources = items.map((item) => {
@@ -57,9 +61,6 @@ export async function droppedFiles(transfer, allowDirectories = true) {
     const entry = getEntry?.call(item);
     return entry?.isDirectory ? entry : item.getAsFile() || entry;
   });
-  if (!allowDirectories && sources.some((source) => source?.isDirectory)) {
-    throw new Error("请拖入一个 .onnx 文件。");
-  }
   if (!sources.some(Boolean)) return pickedFiles(transfer.files);
   const result = [];
   for (const source of sources) {

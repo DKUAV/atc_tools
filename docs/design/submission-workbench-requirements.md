@@ -6,16 +6,18 @@ The submission workbench collects algorithm deliverables and verifies that the u
 
 After sign-in, users can open the **Debug Workbench** or the **Submission Workbench**. The Debug Workbench provides the existing conversion presets, optional checks, and independent operations. The Submission Workbench runs a server-defined workflow and shows its stages before the user starts it. Each submission has an ID and a detail page with stage status, elapsed time when available, and actionable errors. [Debug Workbench requirements](web-ui-requirements.md)
 
-Algorithm submitters upload the required files and provide the algorithm name, group, contact person, and contact details. Collection operators configure the FP16 acceptance policy for each task type and retrieve completed deliveries. The service records the applied policy with the submission so the result remains understandable after policy changes.
+Algorithm submitters upload the required files and provide the algorithm name, version, group, contact person, and contact details. Collection operators configure the FP16 acceptance policy for each task type and retrieve completed deliveries. The service records the applied policy with the submission so the result remains understandable after policy changes.
 
 ## Required inputs
 
 - One self-contained ONNX model with embedded weights. Show the model input names, shapes, and data types after inspection.
 - One C++ source file implementing `Preprocess` and `Postprocess` from the [C++ submission interface](#c-submission-interface).
-- One dataset ZIP containing the calibration and validation sets.
-- The four contact and identification fields. Store contact details as text so formatting such as a country code or leading zeros survives export.
+- Separate ZIP uploads for the calibration set and the validation set.
+- The contact and identification fields, including a required algorithm version in the workbench. Store the version and contact details as text so values such as `1.2.0-rc1` or a phone number with leading zeros survive export. The service also assigns a revision number in each submission series.
 
 Validate the inputs before starting the workflow. Report the affected field, sample, or file when it can be identified. The submission captures a fixed set of uploaded files and the acceptance policy used for that run.
+
+Replacing the ONNX keeps the metadata, the other selected files, and any concrete dimensions that still fit an input with the same name. After a submission is accepted, keep the draft available for another run. An accepted start creates a new submission record, while a retry of a failed stage resumes the selected record with its saved inputs.
 
 ## Fixed workflow
 
@@ -38,15 +40,17 @@ Distinguish a failed execution or profiling step from a completed comparison tha
 
 ## Dataset and golden output
 
-The ZIP contains a versioned dataset description and two directories. Each set groups inputs by numeric sample ID and contains 1 to 128 samples. In `dataset.json`, set `version` to `1`, set `task` to `classification`, `detection`, `semantic_segmentation`, or `instance_segmentation`, and optionally supply a `classes` object keyed by numeric class IDs.
+The calibration ZIP contains the `calibration/` directory. The validation ZIP contains the `validation/` directory and a top-level `dataset.json`. Each set groups inputs by numeric sample ID and contains 1 to 128 samples. In `dataset.json`, set `version` to `1`, set `task` to `classification`, `detection`, `semantic_segmentation`, or `instance_segmentation`, and optionally supply a `classes` object keyed by numeric class IDs.
 
 ```text
-dataset.zip
+calibration.zip
+└── calibration/
+    └── 000001/
+        ├── image.jpg
+        └── sample.json
+
+validation.zip
 ├── dataset.json
-├── calibration/
-│   └── 000001/
-│       ├── image.jpg
-│       └── sample.json
 └── validation/
     └── 000101/
         ├── image.jpg
@@ -76,7 +80,7 @@ Each `sample.json` maps ONNX input names to files in the sample directory. Inclu
 
 The algorithm team supplies the golden outputs from its original inference pipeline, such as a Torch model with its original preprocessing and post-processing. The platform measures agreement with those final outputs. The comparison primarily verifies the submitted pre- and post-processing as part of the converted inference pipeline. The platform computes agreement under its own evaluation policy. It displays the ONNX and INT8 results for diagnosis and uses only the 910B2 FP16 result for the agreement gate. A valid golden may describe an image with zero detections or instances. Spatial comparisons require golden outputs and predictions in the same coordinate space and at the same resolution for masks.
 
-Reject incomplete input mappings, missing or invalid golden data, and references outside the sample directory. Enforce limits on expanded archive size, file count, and individual files before processing the dataset.
+Reject incomplete input mappings, missing or invalid golden data, and references outside the sample directory. Enforce the expanded-size and file-count limits across both ZIPs, plus the limit on each file. Existing revisions with a combined `dataset.zip` keep their original files and can still be retried.
 
 ## C++ submission interface
 
@@ -150,8 +154,8 @@ Compile and execute uploaded C++ as untrusted code in a dedicated CPU sandbox. T
 
 Publish a single delivery ZIP per completed revision under a configurable, fixed archive root. The ZIP contains the following files and results.
 
-- A `submission.yaml` with `algorithm_name`, `group`, `contact_name`, and `contact_details`.
-- The original ONNX model, C++ source, and complete uploaded dataset ZIP with both sets and their referenced files.
+- A `submission.yaml` with `algorithm_name`, `algorithm_version`, `group`, `contact_name`, and `contact_details`. Older records can omit `algorithm_version`.
+- The original ONNX model, C++ source, `calibration.zip`, and `validation.zip`, including all referenced data. Earlier revisions keep their combined `dataset.zip`.
 - The FP16 and INT8 OM files for 910B2 and 310B4, identified by chip and precision.
 - The agreement report with the golden comparison for each execution, the applied FP16 policy and decision, and the 910B2 profiling summary and raw `msprof` data.
 - A manifest with the submission ID and revision, applied toolchain versions, and file checksums.

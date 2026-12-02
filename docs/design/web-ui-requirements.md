@@ -14,7 +14,11 @@ The Submission Workbench covers fixed algorithm verification and durable deliver
 
 Upload one local ONNX file with embedded weights. Start inspection after the upload and display the model input names, shapes, and dtypes. Use declared fixed dimensions automatically. If a workflow needs concrete dimensions for dynamic axes, offer an approved shape preset or ask for the missing dimensions. Resolve ambiguous layout or channel order through the input specification.
 
+Replacing the ONNX keeps the selected preset, verification options, datasets, and shared input preparation. Reuse per-input settings by input name and check concrete dimensions against the replacement model. Prompt for any required dimensions that no longer fit.
+
 The **Compile preset** field is one dropdown. Each option selects a complete configuration. The API supplies the compatible choices for the selected target and toolchain.
+
+When the target changes, use the selected precision if the new target supports it. If it is unavailable, show the new target's default and restore the remembered precision when it becomes available. Keep dataset selections, input preparation, and verification settings while switching targets. Run verification only on targets that support it.
 
 | Preset | Intended behavior |
 | --- | --- |
@@ -42,7 +46,7 @@ Apply dimensions before numerical treatment. Interpret fill values in the source
 
 ## Submission and delivery
 
-Enable **Start** after model inspection passes and all applicable settings and files are ready. Display the first actionable reason when submission is unavailable. Submit the approved workflow once and navigate to its task details. A user can follow the queue and execution stages, read logs, and download each output as it becomes available. A failed optional stage leaves a successfully produced OM available during the session.
+Enable **Start** after model inspection passes and all applicable settings and files are ready. Display the first actionable reason when submission is unavailable. Each accepted submission opens its task details and enables **Start** again so the user can queue another run with the same configuration. A user can follow the queue and execution stages, read logs, and download each output as it becomes available. A failed optional stage leaves a successfully produced OM available during the session.
 
 Uploads and downloadable outputs belong to the browser session. Logout and session expiry make them unavailable for download or reuse. The service clears the files when active workflows have finished using them. This covers uploaded inputs, OM files, precision reports, and profiling reports and data. Task status and logs remain tied to the account. On departure, remind users to download anything they need to keep. On return, display that a previous session's files have been cleared.
 

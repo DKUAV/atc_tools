@@ -741,7 +741,7 @@ def _execute_submission(
     settings: Settings, store: Store, executor_uid: int, row: Row
 ) -> None:
     """Run a submission in the shared device slot and publish a verified archive."""
-    from atc_service.submissions import INPUTS, Submissions, publish_archive
+    from atc_service.submissions import Submissions, publish_archive, submission_files
 
     submissions = Submissions(store)
     directory = settings.data_dir / "runs" / f"submission-{row['id']}"
@@ -761,13 +761,11 @@ def _execute_submission(
         os.chown(inputs, -1, executor_uid)
         inputs.chmod(0o750)
         os.chown(output, executor_uid, executor_uid)
-        for purpose, name in INPUTS.items():
+        for name, asset in submission_files(settings, row["request"]).items():
             path = inputs / name
             if not path.exists():
                 temporary = path.with_suffix(".incoming")
-                shutil.copyfile(
-                    settings.data_dir / "assets" / row["request"][purpose], temporary
-                )
+                shutil.copyfile(asset, temporary)
                 temporary.replace(path)
             os.chown(path, -1, executor_uid)
             path.chmod(0o440)

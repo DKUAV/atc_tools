@@ -187,6 +187,46 @@ def test_workflow_runs_both_devices_and_resumes_int8(
     assert (work / "stages/profile/int8-910B2.zip").is_file()
 
 
+def test_split_dataset_checks_roles_and_shared_limit(
+    delivery: tuple[Path, Path, dict[str, Any]],
+) -> None:
+    """Read both split archives and reject swapped files or a combined overflow."""
+    inputs, _, _ = delivery
+    calibration = inputs / "calibration.zip"
+    validation = inputs / "validation.zip"
+    with (
+        ZipFile(inputs / "dataset.zip") as combined,
+        ZipFile(calibration, "w") as calibration_output,
+        ZipFile(validation, "w") as validation_output,
+    ):
+        for name in combined.namelist():
+            target = (
+                calibration_output
+                if name.startswith("calibration/")
+                else validation_output
+            )
+            target.writestr(name, combined.read(name))
+    with (
+        ZipFile(calibration) as calibration_input,
+        ZipFile(validation) as validation_input,
+    ):
+        budget = sum(
+            member.file_size
+            for archive in (calibration_input, validation_input)
+            for member in archive.infolist()
+        )
+        dataset = Dataset(calibration_input, budget, validation=validation_input)
+        assert dataset.samples == {"calibration": ["001"], "validation": ["001"]}
+        assert dataset.sample("calibration", "001", {"pixels"}).expected is None
+        expected = dataset.sample("validation", "001", {"pixels"}).expected
+        assert expected is not None
+        assert dataset.golden("001", expected).class_id == 1
+        with pytest.raises(ValueError, match="expanded-size limit"):
+            Dataset(calibration_input, budget - 1, validation=validation_input)
+        with pytest.raises(ValueError, match="in the calibration ZIP"):
+            Dataset(validation_input, budget, validation=calibration_input)
+
+
 def test_dataset_and_protocol_reject_unexpected_fields(
     delivery: tuple[Path, Path, dict[str, Any]],
 ) -> None:

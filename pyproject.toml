@@ -26,6 +26,9 @@ atc_service = "atc_service.cli:main"
 requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+artifacts = ["/src/atc_service/web/dist/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/atc_tools", "src/atc_service"]
 

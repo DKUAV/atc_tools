@@ -12,7 +12,14 @@ from typing import Annotated
 from uuid import UUID
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
 
 from atc_service.config import Settings
 from atc_service.sessions import BrowserSession
@@ -23,7 +30,13 @@ from atc_tools.submission_workflow import STAGES
 ContactField = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
-INPUTS = {"model": "model.onnx", "source": "algorithm.cpp", "dataset": "dataset.zip"}
+INPUTS = {
+    "model": "model.onnx",
+    "source": "algorithm.cpp",
+    "dataset": "dataset.zip",
+    "calibration": "calibration.zip",
+    "validation": "validation.zip",
+}
 
 
 class SubmissionRequest(BaseModel):
@@ -34,12 +47,67 @@ class SubmissionRequest(BaseModel):
     revision_of: UUID | None = None
     model: UUID
     source: UUID
-    dataset: UUID
+    dataset: UUID | None = None
+    calibration: UUID | None = None
+    validation: UUID | None = None
     algorithm_name: ContactField
+    algorithm_version: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+        ]
+        | None
+    ) = None
     group: ContactField
     contact_name: ContactField
     contact_details: ContactField
     shapes: dict[str, list[Annotated[int, Field(gt=0)]]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_datasets(self) -> SubmissionRequest:
+        """Require the complete dataset format for this submission.
+
+        Returns
+        -------
+        SubmissionRequest
+            Request with either the original archive or two split uploads.
+
+        Raises
+        ------
+        ValueError
+            If both formats are present or a split is missing or duplicated.
+        """
+        if self.dataset is not None:
+            if self.calibration is not None or self.validation is not None:
+                raise ValueError(
+                    "Use either the combined dataset or the two split ZIPs."
+                )
+        elif self.calibration is None or self.validation is None:
+            raise ValueError("Upload both a calibration ZIP and a validation ZIP.")
+        elif self.calibration == self.validation:
+            raise ValueError("Calibration and validation require separate ZIP uploads.")
+        return self
+
+
+def submission_files(settings: Settings, request: Row) -> dict[str, Path]:
+    """Resolve the immutable revision uploads to their delivery filenames.
+
+    Parameters
+    ----------
+    settings : Settings
+        Service configuration holding the managed asset directory.
+    request : Row
+        Stored submission request with normalized upload identifiers.
+
+    Returns
+    -------
+    dict[str, Path]
+        Canonical filenames mapped to the registered files.
+    """
+    return {
+        name: settings.data_dir / "assets" / request[purpose]
+        for purpose, name in INPUTS.items()
+        if request.get(purpose) is not None
+    }
 
 
 class Submissions:
@@ -125,10 +193,15 @@ class Submissions:
             ).fetchone():
                 raise ResourceError(409, "This submission ID is unavailable.")
             self._require_capacity(db, session.owner)
-            for purpose in INPUTS:
+            input_ids: dict[str, UUID] = {
+                purpose: identifier
+                for purpose in INPUTS
+                if (identifier := getattr(body, purpose)) is not None
+            }
+            for purpose, identifier in input_ids.items():
                 kind = "onnx" if purpose == "model" else "dataset"
                 row = store._require_asset(
-                    db, session.owner, session.id, getattr(body, purpose), [kind]
+                    db, session.owner, session.id, identifier, [kind]
                 )
                 if Path(row["filename"]).suffix.lower() != Path(INPUTS[purpose]).suffix:
                     raise ResourceError(422, f"Invalid file type for {purpose}.")
@@ -165,8 +238,8 @@ class Submissions:
             db.executemany(
                 "INSERT INTO submission_inputs (submission_id,purpose,asset_id) VALUES (?,?,?)",
                 [
-                    (body.submission_id, purpose, getattr(body, purpose))
-                    for purpose in INPUTS
+                    (body.submission_id, purpose, identifier)
+                    for purpose, identifier in input_ids.items()
                 ],
             )
             assert queued is not None
@@ -278,6 +351,7 @@ class Submissions:
                 )
             },
             "algorithm_name": row["request"]["algorithm_name"],
+            "algorithm_version": row["request"].get("algorithm_version"),
             "simulated": row["request"]["simulated"],
             "editable": viewer == row["owner"],
             "stages": [
@@ -314,10 +388,7 @@ def publish_archive(
             raise ValueError("The existing archive does not match this revision.")
         return
     stages = work / "stages"
-    files = {
-        name: settings.data_dir / "assets" / request[purpose]
-        for purpose, name in INPUTS.items()
-    }
+    files = submission_files(settings, request)
     for precision in ("fp16", "int8"):
         for target in ("910B2", "310B4"):
             files[f"models/{target}-{precision}.om"] = (
@@ -341,7 +412,14 @@ def publish_archive(
     toolchain = json.loads(files["reports/runtime.json"].read_text(encoding="utf-8"))
     metadata = "".join(
         f"{key}: {json.dumps(request[key], ensure_ascii=False)}\n"
-        for key in ("algorithm_name", "group", "contact_name", "contact_details")
+        for key in (
+            "algorithm_name",
+            "algorithm_version",
+            "group",
+            "contact_name",
+            "contact_details",
+        )
+        if key != "algorithm_version" or request.get(key) is not None
     ).encode()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None

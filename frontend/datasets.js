@@ -143,13 +143,39 @@ export function mountDataset(container, title, changed) {
   };
 }
 
-export function renderInputSettings(inputs) {
+export function captureInputSettings(inputs) {
+  return new Map(inputs.map(({ name }, index) => [name, {
+    shape: $("shape-inputs").querySelector(`[data-shape-index="${index}"]`)?.value,
+    rawShape: $("raw-inputs").querySelector(`[data-raw-shape="${index}"]`)?.value,
+    rawType: $("raw-inputs").querySelector(`[data-raw-type="${index}"]`)?.value,
+  }]));
+}
+
+export function matchesDeclaredShape(shape, declared) {
+  return !declared || shape.length === declared.length &&
+    declared.every((dimension, axis) => !Number.isInteger(dimension) || dimension < 1 || dimension === shape[axis]);
+}
+
+function fitsShape(shape, declared) {
+  return shape.length <= 16 && matchesDeclaredShape(shape, declared);
+}
+
+function retainedShape(value = "", declared) {
+  try {
+    return fitsShape(numbers(value, true), declared) ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+export function renderInputSettings(inputs, previous) {
   $("shape-inputs").replaceChildren();
   $("raw-inputs").replaceChildren();
   let dynamic = false;
   for (const [index, { name, shape, type }] of inputs.entries()) {
+    const saved = previous?.get(name);
     if (!shape || shape.some((dimension) => !Number.isInteger(dimension) || dimension < 1)) {
-      const { label, control } = field("input", name);
+      const { label, control } = field("input", name, retainedShape(saved?.shape, shape));
       control.placeholder = shape?.map((dimension) => Number.isInteger(dimension) && dimension > 0 ? dimension : "?").join(", ") || "用逗号分隔各维度";
       control.dataset.shapeIndex = index;
       $("shape-inputs").append(label);
@@ -158,13 +184,14 @@ export function renderInputSettings(inputs) {
     const row = document.createElement("fieldset");
     const legend = document.createElement("legend");
     legend.textContent = name;
-    const raw = field("input", "源尺寸");
+    const raw = field("input", "源尺寸", saved?.rawShape);
     raw.control.placeholder = "留空使用模型输入尺寸";
     raw.control.dataset.rawShape = index;
     const dtype = field("select", "源类型");
     dtype.control.dataset.rawType = index;
     const modelType = modelDtypes[type] || type?.toLowerCase();
     dtype.control.append(new Option(`模型类型（${modelType || "未知"}）`, ""), ...rawTypes.map((name) => new Option(name, name)));
+    dtype.control.value = saved?.rawType ?? "";
     row.append(legend, raw.label, dtype.label);
     $("raw-inputs").append(row);
   }
@@ -178,7 +205,7 @@ export function inputSettings(inputs, showPreparation, showRaw) {
     const shape = numbers(field.value, true);
     const declared = inputs[index].shape;
     if (!shape.length) throw new Error(`请填写 ${inputs[index].name} 的固定输入尺寸。`);
-    if (shape.length > 16 || declared && (shape.length !== declared.length || declared.some((dim, axis) => Number.isInteger(dim) && dim > 0 && dim !== shape[axis]))) {
+    if (!fitsShape(shape, declared)) {
       throw new Error(`${inputs[index].name} 的尺寸需要保留 ONNX 的固定维度。`);
     }
     shapes[index] = shape;

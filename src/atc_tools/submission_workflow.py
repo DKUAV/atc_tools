@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -182,8 +183,17 @@ def run_submission(
             progress[name]["finished_at"] = datetime.now(timezone.utc).isoformat()
             write_snapshot(progress_path, progress)
 
-    with ZipFile(inputs / "dataset.zip") as archive:
-        dataset = Dataset(archive, request["scratch_bytes"])
+    with ExitStack() as stack:
+        split = request.get("calibration") is not None
+        archive = stack.enter_context(
+            ZipFile(inputs / ("calibration.zip" if split else "dataset.zip"))
+        )
+        validation_archive = (
+            stack.enter_context(ZipFile(inputs / "validation.zip")) if split else None
+        )
+        dataset = Dataset(
+            archive, request["scratch_bytes"], validation=validation_archive
+        )
         policy = AcceptancePolicy.model_validate(
             request["policies"].get(dataset.info.task)
         )
