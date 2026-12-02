@@ -1,6 +1,8 @@
 # ATC Tools Web UI Requirements
 
-The laboratory Web UI takes a user from a local ONNX file to a downloadable OM through a predefined conversion workflow. It offers the targets and presets available in the deployment and shows the execution plan before submission. Users sign in with an account provisioned by a laboratory administrator. [Service requirements](service-requirements.md)
+The Debug Workbench takes a user from a local ONNX file to a downloadable OM through a predefined conversion workflow. It offers the targets and presets available in the deployment and shows the execution plan before submission. Users sign in with an account provisioned by a laboratory administrator. [Service requirements](service-requirements.md)
+
+The Submission Workbench covers fixed algorithm verification and durable delivery archives. [Submission Workbench requirements](submission-workbench-requirements.md)
 
 ## Task pages
 
