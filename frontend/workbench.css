@@ -165,8 +165,12 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 .task-logs .section-head { flex-wrap: wrap; gap: .55rem 1rem; }
 .log-actions { display: flex; gap: .35rem; }
 #log-status { margin-top: .4rem; }
-.task-logs pre { margin: .65rem 0 0; min-height: 9rem; max-height: clamp(14rem, 38vh, 28rem); padding: .85rem; overflow: auto; border-radius: 6px; background: #141d2f; color: #f5f7fa; font: .8125rem/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-logs pre { margin: .65rem 0 0; height: var(--log-height, auto); min-height: 9rem; max-height: min(var(--log-height, clamp(14rem, 38vh, 28rem)), 100dvh); padding: .85rem; overflow: auto; border-radius: 6px 6px 0 0; background: #141d2f; color: #f5f7fa; font: .8125rem/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-logs pre:focus-visible { outline-offset: -3px; }
+.log-resize { display: grid; place-items: center; height: 1.5rem; border-radius: 0 0 6px 6px; color: var(--muted); background: #edf1f8; cursor: ns-resize; touch-action: none; user-select: none; }
+.log-resize:is(:hover, :focus-visible) { color: var(--primary-ink); background: var(--primary-tint); }
+.log-resize::before { content: ""; width: 2rem; height: 2px; border-radius: 1rem; background: currentColor; box-shadow: 0 4px currentColor; transform: translateY(-2px); }
+@media (pointer: coarse) { .log-resize { height: 2.75rem; } }
 .clipboard-buffer { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .execution-top { flex-wrap: wrap; gap: .65rem; }
 .execution-top > :last-child { margin-inline-start: auto; }
