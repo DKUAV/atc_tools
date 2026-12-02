@@ -33,3 +33,14 @@ test("keeps unmarked and unknown-stage logs available as a full log", () => {
   assert.equal(logs.text("compile"), "");
   assert.equal(logs.text("unknown"), "");
 });
+
+test("groups submission output by its own markers, including FP16 and INT8", () => {
+  const logs = createStageLog(["fp16_compile", "int8_run"], "Submission stage");
+  const compile = "Submission stage fp16_compile started.\nStage int8_run started.\nATC output\n";
+  const run = "Submission stage int8_run started.\nExecutor error";
+  logs.append("Executor identity\n" + compile + "Submission stage int8_");
+  logs.append("run started.\nExecutor error");
+  assert.equal(logs.text("fp16_compile"), compile);
+  assert.equal(logs.text("int8_run"), run);
+  assert.equal(logs.text("all"), "Executor identity\n" + compile + run);
+});

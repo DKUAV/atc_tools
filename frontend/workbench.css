@@ -164,7 +164,7 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 #task-title { min-width: 0; overflow-wrap: anywhere; }
 .task-logs .section-head { flex-wrap: wrap; gap: .55rem 1rem; }
 .log-actions { display: flex; gap: .35rem; }
-#log-status { margin-top: .4rem; }
+.log-status { margin-top: .4rem; }
 .log-tabs { display: flex; gap: .15rem; margin-top: .55rem; padding: 0 .2rem .25rem; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--line); }
 .log-tab { flex: none; display: inline-flex; align-items: center; gap: .4rem; min-height: 2.4rem; padding: .4rem .7rem; border: 0; border-bottom: 2px solid transparent; border-radius: .55rem; background: transparent; color: var(--muted); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .log-tab:hover, .log-tab[aria-selected="true"] { color: var(--primary-ink); background: var(--primary-tint); }

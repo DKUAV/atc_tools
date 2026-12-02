@@ -6,6 +6,8 @@ The submission workbench collects algorithm deliverables and verifies that the u
 
 After sign-in, users can open the **Debug Workbench** or the **Submission Workbench**. The Debug Workbench provides the existing conversion presets, optional checks, and independent operations. The Submission Workbench runs a server-defined workflow and shows its stages before the user starts it. Each submission has an ID and a detail page with stage status, elapsed time when available, and actionable errors. [Debug Workbench requirements](web-ui-requirements.md)
 
+The log panel refreshes while the selected submission is running and remains available from its history entry. It opens on the full log and provides tabs for stages with captured output. Failed stages with logs have a red indicator. Users can resize the panel vertically and copy or download the selected log.
+
 Algorithm submitters upload the required files and provide the algorithm name, version, group, contact person, and contact details. Collection operators configure the FP16 acceptance policy for each task type and retrieve completed deliveries. The service records the applied policy with the submission so the result remains understandable after policy changes.
 
 ## Required inputs
