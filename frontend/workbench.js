@@ -17,6 +17,10 @@ const presetText = { "310b4-simulation": "310B4 · 模拟转换", "310b4-float":
 const precisionText = { origin: "原始类型", mixed_float16: "Float16 · 自动混合", fp16: "Float16 · 优先 FP16", int8: "INT8 · 默认量化" };
 const stageText = { prepare_calibration: "准备校准数据", quantize: "AMCT INT8 量化", compile: "编译模型", compile_baseline: "编译浮点基线",
   prepare_validation: "准备验证数据", compare: "精度对比", profile: "msprof 性能采集" };
+const outputLabels = {
+  om: "OM 模型", simulated_om: "模拟模型", inspection: "模型检查报告", build_info: "构建信息",
+  accuracy: "精度报告", profiling: "性能采集", quantized_onnx: "量化 ONNX", tensors: "张量输出", baseline_om: "浮点基线模型",
+};
 const terminal = new Set(["succeeded", "failed", "cancelled"]);
 let session;
 let model;
@@ -164,6 +168,7 @@ function refreshStart() {
 function stopWatching() {
   clearTimeout(timer);
   viewing = undefined;
+  $("results").hidden = true;
   $("task-logs").hidden = true;
   $("logs").textContent = "";
   markCurrentTask();
@@ -326,12 +331,26 @@ function markCurrentTask() {
 
 function showOutputs(job) {
   $("results").hidden = !job.outputs.length;
-  const items = job.outputs.map((output) => {
+  const model = job.outputs.find((output) => ["om", "simulated_om"].includes(output.kind));
+  const outputs = model ? [model, ...job.outputs.filter((output) => output !== model)] : job.outputs;
+  const items = outputs.map((output) => {
     const item = document.createElement("li");
+    const info = document.createElement("div");
+    const title = document.createElement("strong");
+    const filename = document.createElement("span");
     const link = document.createElement("a");
+    item.className = "output-file";
+    info.className = "output-file-info";
+    title.textContent = outputLabels[output.kind] || "文件";
+    filename.className = "help";
+    filename.textContent = output.filename;
     link.href = `${apiRoot}/files/${output.id}`;
-    link.textContent = output.filename;
-    item.append(link);
+    link.download = output.filename;
+    link.className = "download-button download-icon-button";
+    link.title = `下载 ${output.filename}`;
+    link.setAttribute("aria-label", link.title);
+    info.append(title, filename);
+    item.append(info, link);
     return item;
   });
   $("downloads").replaceChildren(...items);
@@ -506,7 +525,6 @@ function watchTask(id, label, filename, reuseInspection = false) {
   $("task-title").textContent = `${label} · ${filename}`;
   $("task-detail").hidden = false;
   $("task-message").hidden = true;
-  $("results").hidden = true;
   $("accuracy-verdict").hidden = true;
   $("retry-panel").hidden = true;
   $("retry-parent").hidden = true;

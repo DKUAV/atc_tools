@@ -101,9 +101,12 @@ export function Workbenches() {
           </form>
         </Panel>
         <Panel className="panel execution" aria-labelledby="submission-stages-title">
-          <div className="panel-heading execution-heading">
-            <span className="section-icon execution-icon" aria-hidden="true"></span>
-            <h2 id="submission-stages-title">验收流程</h2>
+          <div className="section-head execution-top">
+            <div className="panel-heading execution-heading">
+              <span className="section-icon execution-icon" aria-hidden="true"></span>
+              <h2 id="submission-stages-title">验收流程</h2>
+            </div>
+            <div hidden><a id="submission-archive" className="download-button download-primary" download>下载交付包</a></div>
           </div>
           <div id="submission-stages" className="stages" aria-live="polite"></div>
           <div id="submission-detail" className="task-detail" hidden>
@@ -116,11 +119,8 @@ export function Workbenches() {
             <div className="submission-actions">
               <Button htmlType="button" type="default" id="submission-retry" className="secondary" hidden>重试失败阶段</Button>
               <Button htmlType="button" type="text" id="submission-revise" className="quiet" hidden>提交新版本</Button>
+              <div hidden><a id="submission-log" className="download-button" download>下载日志</a></div>
             </div>
-            <ul className="downloads">
-              <li hidden><a id="submission-log" download>下载日志</a></li>
-              <li hidden><a id="submission-archive">下载交付包</a></li>
-            </ul>
           </div>
         </Panel>
       </div>
@@ -213,13 +213,16 @@ export function Workbenches() {
               <div className="section-head"><h3 id="task-title">任务详情</h3><Button id="cancel" className="quiet" htmlType="button" type="text" hidden>取消任务</Button></div>
               <p id="task-message" className="help" aria-live="polite" hidden></p>
               <p id="accuracy-verdict" className="mode-note" hidden></p>
-              <div id="results" hidden><h3>输出文件</h3><ul id="downloads" className="downloads"></ul></div>
               <div id="retry-panel" hidden>
                 <details id="retry-inputs"><summary>更换验证集</summary><div id="retry-dataset"></div></details>
                 <div id="retry-actions" className="picker-actions"></div>
               </div>
               <Button id="retry-parent" className="quiet" htmlType="button" type="text" hidden>返回原转换任务</Button>
             </div>
+          </Panel>
+          <Panel id="results" className="panel outputs" aria-labelledby="outputs-title" hidden>
+            <h2 id="outputs-title">输出文件</h2>
+            <ul id="downloads" className="downloads"></ul>
           </Panel>
         </div>
       </div>
