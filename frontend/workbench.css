@@ -165,6 +165,12 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 .task-logs .section-head { flex-wrap: wrap; gap: .55rem 1rem; }
 .log-actions { display: flex; gap: .35rem; }
 #log-status { margin-top: .4rem; }
+.log-tabs { display: flex; gap: .15rem; margin-top: .55rem; padding: 0 .2rem .25rem; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--line); }
+.log-tab { flex: none; display: inline-flex; align-items: center; gap: .4rem; min-height: 2.4rem; padding: .4rem .7rem; border: 0; border-bottom: 2px solid transparent; border-radius: .55rem; background: transparent; color: var(--muted); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.log-tab:hover, .log-tab[aria-selected="true"] { color: var(--primary-ink); background: var(--primary-tint); }
+.log-tab[aria-selected="true"] { border-bottom-color: var(--primary); }
+.log-tab:focus-visible { outline-offset: -2px; }
+.log-tab[data-failed]::after { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--error); }
 .task-logs pre { margin: .65rem 0 0; height: var(--log-height, auto); min-height: 9rem; max-height: min(var(--log-height, clamp(14rem, 38vh, 28rem)), 100dvh); padding: .85rem; overflow: auto; border-radius: 6px 6px 0 0; background: #141d2f; color: #f5f7fa; font: .8125rem/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-logs pre:focus-visible { outline-offset: -3px; }
 .log-resize { display: grid; place-items: center; height: 1.5rem; border-radius: 0 0 6px 6px; color: var(--muted); background: #edf1f8; cursor: ns-resize; touch-action: none; user-select: none; }

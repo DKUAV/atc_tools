@@ -1,0 +1,28 @@
+const stageMarker = /^Stage ([a-z_]+) (started|finished)\.\r?$/;
+
+export function createStageLog(names) {
+  const stages = new Set(names);
+  const byStage = new Map();
+  let full = "";
+  let tail = "";
+  let active;
+
+  return {
+    append(text) {
+      full += text;
+      const lines = (tail + text).split("\n");
+      // A poll can end partway through a marker or an ordinary log line.
+      tail = lines.pop();
+      for (const line of lines) {
+        const [, stage, action] = stageMarker.exec(line) || [];
+        if (action === "started" && stages.has(stage)) active = stage;
+        if (active) byStage.set(active, (byStage.get(active) || "") + line + "\n");
+        if (action === "finished" && stage === active) active = undefined;
+      }
+    },
+    text(stage) {
+      if (stage === "all") return full;
+      return (byStage.get(stage) || "") + (stage === active ? tail : "");
+    },
+  };
+}

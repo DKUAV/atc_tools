@@ -34,6 +34,7 @@ jobs:
           uv run --locked ty check
           uv run --locked pytest -q tests
           npm --prefix frontend ci
+          npm --prefix frontend test
           npm --prefix frontend run build
       - name: Build candidate wheel
         if: inputs.wheel_run == ''

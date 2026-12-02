@@ -8,7 +8,7 @@ The Submission Workbench covers fixed algorithm verification and durable deliver
 
 - **History** stays in the left sidebar on wide screens and highlights the selected task. The sidebar collapses to give the workbench more room. Each row shows the model name, target, preset, and current status. The workbench uses the available viewport width.
 - **New conversion** keeps the model upload, configuration, and execution plan on one page. Upload and inspect the model, select a target and preset, supply the required inputs, and review the plan before pressing **Start**.
-- **Task detail** shows stage status alongside the conversion settings. Published files appear below the execution plan with filenames and a consistent download icon on each row. The model file appears first when available. Each step has a status icon and text. Completed stages display elapsed time when timing is available. Failed and cancelled stages show the outcome and reason. Logs use the full main column below the main work area. Users can resize the log view vertically and copy or download the retained text.
+- **Task detail** shows stage status alongside the conversion settings. Published files appear below the execution plan with filenames and a consistent download icon on each row. The model file appears first when available. Each step has a status icon and text. Completed stages display elapsed time when timing is available. Failed and cancelled stages show the outcome and reason. Logs use the full main column below the main work area. The log window defaults to the full stream and adds tabs as stages emit logs. A red dot identifies failed stages. Users can resize the window vertically, and copy or download the text in the selected tab.
 
 ## Model and preset selection
 
