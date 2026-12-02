@@ -1,6 +1,6 @@
-const stageMarker = /^Stage ([a-z_]+) (started|finished)\.\r?$/;
+const stageMarker = /^(Stage|Submission stage) ([a-z0-9_]+) (started|finished)\.\r?$/;
 
-export function createStageLog(names) {
+export function createStageLog(names, prefix = "Stage") {
   const stages = new Set(names);
   const byStage = new Map();
   let full = "";
@@ -14,10 +14,10 @@ export function createStageLog(names) {
       // A poll can end partway through a marker or an ordinary log line.
       tail = lines.pop();
       for (const line of lines) {
-        const [, stage, action] = stageMarker.exec(line) || [];
-        if (action === "started" && stages.has(stage)) active = stage;
+        const [, marker, stage, action] = stageMarker.exec(line) || [];
+        if (marker === prefix && action === "started" && stages.has(stage)) active = stage;
         if (active) byStage.set(active, (byStage.get(active) || "") + line + "\n");
-        if (action === "finished" && stage === active) active = undefined;
+        if (marker === prefix && action === "finished" && stage === active) active = undefined;
       }
     },
     text(stage) {

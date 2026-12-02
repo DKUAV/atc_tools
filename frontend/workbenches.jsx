@@ -6,6 +6,24 @@ function Panel({ children, ...attributes }) {
   return <Card {...attributes} styles={{ body: { padding: 0 } }}>{children}</Card>;
 }
 
+function LogPanel({ prefix = "" }) {
+  const titleId = `${prefix}logs-title`;
+  const logsId = `${prefix}logs`;
+  return <Panel id={`${prefix}task-logs`} className="panel task-logs" aria-labelledby={titleId} hidden>
+    <div className="section-head">
+      <h2 id={titleId}>运行日志</h2>
+      <div className="log-actions">
+        <Button id={`${prefix}copy-log`} className="quiet" htmlType="button" type="text" disabled>复制日志</Button>
+        <Button id={`${prefix}download-log`} className="quiet" htmlType="button" type="text" disabled>下载日志</Button>
+      </div>
+    </div>
+    <p id={`${prefix}log-status`} className="help log-status" role="status" hidden></p>
+    <div id={`${prefix}log-tabs`} className="log-tabs" role="tablist" aria-label="日志阶段" hidden></div>
+    <pre id={logsId} tabIndex="0" aria-labelledby={titleId}>等待日志…</pre>
+    <div id={`${prefix}log-resize`} className="log-resize" role="separator" tabIndex="0" aria-label="调整日志窗口高度" aria-controls={logsId} aria-orientation="horizontal" title="拖动调整日志窗口高度"></div>
+  </Panel>;
+}
+
 export function Workbenches() {
   return <Layout className="app-layout">
   <Layout.Header className="topbar">
@@ -119,11 +137,11 @@ export function Workbenches() {
             <div className="submission-actions">
               <Button htmlType="button" type="default" id="submission-retry" className="secondary" hidden>重试失败阶段</Button>
               <Button htmlType="button" type="text" id="submission-revise" className="quiet" hidden>提交新版本</Button>
-              <div hidden><a id="submission-log" className="download-button" download>下载日志</a></div>
             </div>
           </div>
         </Panel>
       </div>
+      <LogPanel prefix="submission-" />
     </section>
     <div id="workbench" className="workbench-layout" hidden>
       <div className="page-head">
@@ -226,19 +244,7 @@ export function Workbenches() {
           </Panel>
         </div>
       </div>
-      <Panel id="task-logs" className="panel task-logs" aria-labelledby="logs-title" hidden>
-        <div className="section-head">
-          <h2 id="logs-title">运行日志</h2>
-          <div className="log-actions">
-            <Button id="copy-log" className="quiet" htmlType="button" type="text" disabled>复制日志</Button>
-            <Button id="download-log" className="quiet" htmlType="button" type="text" disabled>下载日志</Button>
-          </div>
-        </div>
-        <p id="log-status" className="help" role="status" hidden></p>
-        <div id="log-tabs" className="log-tabs" role="tablist" aria-label="日志阶段" hidden></div>
-        <pre id="logs" tabIndex="0" aria-labelledby="logs-title">等待日志…</pre>
-        <div id="log-resize" className="log-resize" role="separator" tabIndex="0" aria-label="调整日志窗口高度" aria-controls="logs" aria-orientation="horizontal" title="拖动调整日志窗口高度"></div>
-      </Panel>
+      <LogPanel />
     </div>
   </main>
   </Layout>;

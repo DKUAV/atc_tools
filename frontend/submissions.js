@@ -1,5 +1,7 @@
 import { drawTimeline, elapsedTime } from "./components.jsx";
 import { matchesDeclaredShape } from "./datasets.js";
+import { mountLogPanel } from "./log-panel.js";
+import { createStageLog } from "./stage-logs.js";
 import { focusPicker } from "./uploads.js";
 
 const byId = (id) => document.getElementById(id);
@@ -13,6 +15,8 @@ const states = {
   failed: "失败", rejected: "FP16 未通过", verified: "模拟验收通过", archived: "已归档",
   skipped: "已跳过",
 };
+const activeStates = new Set(["queued", "running"]);
+const submissionLogs = () => createStageLog(Object.keys(labels), "Submission stage");
 
 function revisionCaption(row) {
   const version = row.algorithm_version ? `版本 ${row.algorithm_version} · ` : "";
@@ -36,9 +40,11 @@ export function mountSubmissions(api) {
   const fieldset = byId("submission-fields");
   const uploads = [...form.querySelectorAll("[data-submission-file]")];
   const fileFields = new Set(uploads.map((zone) => zone.dataset.submissionFile));
+  const logPanel = mountLogPanel("submission-", labels, "submission");
   let session;
   let generation = 0;
   let current;
+  let logView;
   let revision;
   let timer;
   let attempt;
@@ -124,19 +130,46 @@ export function mountSubmissions(api) {
       agreement.append(threshold, details);
     }
     retryButton.hidden = row?.state !== "failed";
-    byId("submission-revise").hidden = !row?.editable || ["queued", "running"].includes(row.state);
+    byId("submission-revise").hidden = !row?.editable || activeStates.has(row.state);
     const archive = byId("submission-archive");
     archive.parentElement.hidden = !row?.archive;
     if (row?.archive) archive.href = row.archive;
-    const log = byId("submission-log");
-    log.parentElement.hidden = !row || row.state === "queued";
-    if (row) log.href = `/web/api/submissions/${row.id}/log`;
+    if (logView?.id !== row?.id || (row?.state === "queued" && logView?.logReady)) {
+      logView = row ? { id: row.id, logStage: "all", logs: submissionLogs() } : undefined;
+    }
+    if (logView) {
+      logView.logStates = Object.fromEntries(stages.map(({ name, state }) => [name, state]));
+      logView.logFinished = !activeStates.has(row.state);
+    }
+    logPanel.render(logView);
+  }
+
+  async function refreshLog(view, isCurrent) {
+    let text = "";
+    let errorMessage = "";
+    try {
+      text = await api(`/submissions/${view.id}/log`, { readText: true });
+    } catch (error) {
+      if (error.status !== 404) errorMessage = error.message;
+    }
+    if (!isCurrent()) return;
+    if (view.logError !== errorMessage) logPanel.status(errorMessage);
+    view.logError = errorMessage;
+    if (errorMessage) return;
+
+    const previous = view.logs.text("all");
+    if (!text.startsWith(previous)) view.logs = submissionLogs();
+    const added = text.slice(view.logs.text("all").length);
+    if (added) view.logs.append(added);
+    view.logReady = true;
+    logPanel.render(view);
   }
 
   async function refresh(id = current?.id) {
     clearTimeout(timer);
     const active = generation;
     const request = ++refreshRequest;
+    const isCurrent = () => active === generation && request === refreshRequest;
     const loading = byId("submission-history-loading");
     refreshButton.disabled = true;
     if (!history.children.length) {
@@ -145,13 +178,16 @@ export function mountSubmissions(api) {
     }
     try {
       const records = await api("/submissions");
-      if (active !== generation || request !== refreshRequest) return;
+      if (!isCurrent()) return;
       const selected = records.find((row) => row.id === id);
       const row = selected || (id ? await api(`/submissions/${id}`) : undefined);
-      if (active !== generation || request !== refreshRequest) return;
+      if (!isCurrent()) return;
       render(row);
       renderHistory(row && !selected ? [...records, row] : records, row);
-      if (visible && row && ["queued", "running"].includes(row.state)) {
+      if (visible && row && row.state !== "queued") {
+        await refreshLog(logView, () => visible && isCurrent());
+      }
+      if (visible && isCurrent() && activeStates.has(row?.state)) {
         timer = setTimeout(() => refresh(row.id), 1600);
       }
     } catch (error) {
