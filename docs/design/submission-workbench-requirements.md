@@ -93,40 +93,95 @@ namespace atc::submission::v1 {
 
 /** @brief Describe a named tensor and its logical dimensions. */
 struct TensorSpec {
-  std::string name;
-  std::vector<std::int64_t> shape;
-  DType dtype;
+  std::string name;  ///< Name used to match the tensor to a model input or output.
+  std::vector<std::int64_t> shape;  ///< Extent of each axis in logical order.
+  DType dtype;  ///< Scalar element type.
 };
 
 /** @brief Own a dense tensor stored in row-major order. */
 struct Tensor {
-  TensorSpec spec;
-  std::vector<std::byte> data;
+  TensorSpec spec;  ///< Name, logical dimensions, and element type.
+  std::vector<std::byte> data;  ///< Packed element bytes in row-major order.
 
-  /** @brief Copy Mat elements in logical order into the specified shape. */
+  /**
+   * @brief Copy the logical elements of an OpenCV matrix into a tensor.
+   * @param[in] mat Source matrix with elements already arranged in tensor order.
+   *                 The matrix may be non-contiguous.
+   * @param[in] spec Destination tensor name, shape, and scalar element type.
+   * @return An owning tensor with the supplied specification and copied data.
+   * @throws std::invalid_argument If the specification is invalid, its element
+   *         type has no OpenCV depth, or the matrix depth or scalar count differs
+   *         from the specification.
+   */
   static Tensor FromMat(const cv::Mat& mat, const TensorSpec& spec);
 
-  /** @brief Copy the tensor into a Mat with the requested channel count. */
+  /**
+   * @brief Copy the tensor into an OpenCV matrix.
+   * @param[in] channels Number of channels per matrix element. The default of
+   *                     one keeps every tensor axis as a matrix dimension.
+   *                     A larger value requires shape `[H, W, channels]`.
+   * @return A matrix with its own copy of the data. A multi-channel result is
+   *         a two-dimensional `H` by `W` matrix with interleaved channels.
+   * @throws std::invalid_argument If the tensor specification or buffer is
+   *         invalid, or the dtype, dimensions, or channel count cannot be
+   *         represented in the requested OpenCV layout.
+   */
   cv::Mat ToMat(int channels = 1) const;
 
-  /** @brief Read an element using zero-based multidimensional indices. */
+  /**
+   * @brief Read one tensor element by value.
+   * @tparam T Supported C++ scalar type corresponding to `spec.dtype`.
+   * @param[in] indices Zero-based coordinates, one per axis in `spec.shape` order.
+   * @return The element at the specified coordinates.
+   * @throws std::invalid_argument If `T` differs from the tensor dtype or the
+   *         tensor specification or buffer is invalid.
+   * @throws std::out_of_range If the index count differs from the tensor rank
+   *         or any coordinate is outside its axis bounds.
+   */
   template <typename T>
   T At(std::initializer_list<std::int64_t> indices) const;
 
-  /** @brief Write an element using zero-based multidimensional indices. */
+  /**
+   * @brief Replace one element in the tensor's byte buffer.
+   * @tparam T Supported C++ scalar type corresponding to `spec.dtype`.
+   * @param[in] indices Zero-based coordinates, one per axis in `spec.shape` order.
+   * @param[in] value New value to store at the specified coordinates.
+   * @throws std::invalid_argument If `T` differs from the tensor dtype or the
+   *         tensor specification or buffer is invalid.
+   * @throws std::out_of_range If the index count differs from the tensor rank
+   *         or any coordinate is outside its axis bounds.
+   */
   template <typename T>
   void Set(std::initializer_list<std::int64_t> indices, T value);
 };
 
+/** @brief Shared pointer to a mutable tensor. */
 using TensorPtr = std::shared_ptr<Tensor>;
+
+/** @brief Shared pointer to a read-only tensor. */
 using ConstTensorPtr = std::shared_ptr<const Tensor>;
 
-/** @brief Convert decoded image tensors to the required model inputs. */
+/**
+ * @brief Prepare the model inputs for one sample.
+ * @param[in] images Decoded RGB `uint8` tensors of shape `[H, W, 3]`, named
+ *                   using the ONNX input keys from `sample.json`.
+ * @param[in] input_specs Required ONNX input names, concrete shapes, and
+ *                        scalar element types.
+ * @return One non-null tensor matching each input specification, including
+ *         its name, shape, element type, and byte count. The platform binds
+ *         tensors by name, so the returned order is unrestricted.
+ */
 std::vector<TensorPtr> Preprocess(
     const std::vector<ConstTensorPtr>& images,
     const std::vector<TensorSpec>& input_specs);
 
-/** @brief Convert the outputs of one model invocation to a prediction. */
+/**
+ * @brief Convert the output tensors of one model invocation to a task prediction.
+ * @param[in] outputs Read-only output tensors from the ONNX, FP16 OM, or INT8 OM
+ *                    run, each named using its original ONNX output name.
+ * @return The prediction variant matching the declared task. Detection and
+ *         instance segmentation may return empty vectors.
+ */
 Prediction Postprocess(const std::vector<ConstTensorPtr>& outputs);
 
 }  // namespace atc::submission::v1
