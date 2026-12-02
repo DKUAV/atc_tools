@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 import numpy as np
 
+from atc_tools import DEFAULT_MAX_CALIBRATION_SAMPLES
 from atc_tools.model.onnx import inspect_onnx
 from atc_tools.model.tensor_io import Array, read_outputs
 from atc_tools.model.workflow_inputs import model_inputs
@@ -275,7 +276,12 @@ def run_submission(
 
         def quantize(destination: Path) -> None:
             """Produce the quantized deployment ONNX for both INT8 builds."""
-            source = _calibrate(model, calibration, tensors, destination, simulated)
+            limit = request.get(
+                "max_calibration_samples", DEFAULT_MAX_CALIBRATION_SAMPLES
+            )
+            source = _calibrate(
+                model, calibration[:limit], tensors, destination, simulated
+            )
             shutil.copyfile(source, destination / "model.onnx")
 
         def compare_predictions(destination: Path) -> None:

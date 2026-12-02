@@ -512,6 +512,12 @@ def _execute(
         )
         primary = None
         if workflow is not None:
+            workflow = {
+                **workflow,
+                "calibration": workflow["calibration"][
+                    : settings.max_calibration_samples
+                ],
+            }
             _, own_outputs = store.job(job["owner"], job["id"])
             published.update(
                 {record["filename"]: record["size"] for record in own_outputs}
@@ -536,7 +542,7 @@ def _execute(
             ):
                 if identifier:
                     shutil.copyfile(asset_dir / identifier, inputs / filename)
-            sources = store.dataset_sources(job)
+            sources = store.dataset_sources({**job, "workflow": workflow})
             if sources:
                 dataset = inputs / "dataset"
                 dataset.mkdir()
@@ -782,6 +788,7 @@ def _execute_submission(
                     "sandbox_timeout": min(120, settings.timeout_seconds),
                     "limit_bytes": settings.max_output_bytes,
                     "scratch_bytes": settings.scratch_bytes,
+                    "max_calibration_samples": settings.max_calibration_samples,
                 }
             ),
             encoding="utf-8",

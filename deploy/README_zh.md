@@ -67,6 +67,7 @@ cp lab.env.example lab.env
 | `ATC_MEMORY_BYTES` | `8589934592` | 容器内存上限（字节，默认 8 GiB，`mem_limit`）。 |
 | `ATC_CPU_SLOTS` | `2` | CPU 类任务（如 ONNX 检查、CPU 推理）的并发槽位数。 |
 | `ATC_COMPILE_SLOTS` | `1` | 编译/量化类任务的并发槽位数。 |
+| `ATC_MAX_CALIBRATION_SAMPLES` | `16` | 服务每次 AMCT 量化使用的校准样本数上限，须为正整数。调试工作台按提交顺序取前 N 组，提交工作台按样本数字编号取前 N 组。验证集使用全部样本。 |
 | `ATC_TIMEOUT_SECONDS` | `900` | 单个任务的执行超时时间（秒，默认 15 分钟）。 |
 | `ATC_MAX_PENDING_JOBS` | `8` | 允许排队等待的最大任务数。 |
 | `ATC_MAX_UPLOAD_BYTES` | `536870912` | 单个上传文件大小上限（字节，默认 512 MiB）。 |

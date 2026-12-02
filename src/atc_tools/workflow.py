@@ -155,11 +155,11 @@ def _calibrate(
     """
     if any(not tensor.shape for tensor in tensors):
         raise ValueError("AMCT calibration requires inputs with a batch dimension.")
+    action = "Simulating" if simulated else "Running"
+    print(
+        f"{action} AMCT calibration with {len(samples)} prepared batch(es).", flush=True
+    )
     if simulated:
-        print(
-            f"Simulating AMCT calibration with {len(samples)} prepared batch(es).",
-            flush=True,
-        )
         return model
     directories = [scratch / f"amct-input-{index}" for index in range(len(tensors))]
     for index, directory in enumerate(directories):

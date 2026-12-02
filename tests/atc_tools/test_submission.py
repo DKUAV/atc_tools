@@ -282,6 +282,70 @@ def test_all_prediction_agreements() -> None:
     assert agreement("instance_segmentation", instance, instance, 0.5) == 1
 
 
+@pytest.mark.parametrize(("limit", "selected"), [(None, 16), (1, 1)])
+def test_calibration_limit_preserves_order_and_validation(
+    delivery: tuple[Path, Path, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int | None,
+    selected: int,
+) -> None:
+    """Use the first numeric calibration IDs and still compare all validation samples.
+
+    Parameters
+    ----------
+    delivery
+        One-sample submission that is extended with out-of-order sample IDs.
+    monkeypatch
+        Replaces vendor calibration to record the selected samples.
+    limit
+        Startup limit passed through the worker request, or None for the default.
+    selected
+        Expected number of calibration samples sent to AMCT.
+    """
+    inputs, work, request = delivery
+    with ZipFile(inputs / "dataset.zip", "a") as archive:
+        for split, identifiers in (
+            ("calibration", range(20, 1, -1)),
+            ("validation", [2]),
+        ):
+            for filename in ("sample.json", "image.png"):
+                content = archive.read(f"{split}/001/{filename}")
+                for identifier in identifiers:
+                    archive.writestr(f"{split}/{identifier}/{filename}", content)
+    if limit is not None:
+        request["max_calibration_samples"] = limit
+
+    def calibrate(model: Path, samples: list[Path], *_args: object) -> Path:
+        """Check the selected sample order and return the fixture ONNX.
+
+        Parameters
+        ----------
+        model
+            Fixture ONNX used by the simulated compile stage.
+        samples
+            Prepared directories to pass to AMCT.
+        *_args
+            Other calibration inputs supplied by the workflow.
+
+        Returns
+        -------
+        Path
+            Original ONNX for the simulated workflow.
+        """
+        assert [sample.name for sample in samples] == [
+            "001",
+            *map(str, range(2, selected + 1)),
+        ]
+        return model
+
+    monkeypatch.setattr("atc_tools.submission_workflow._calibrate", calibrate)
+    run_submission(inputs, work, request, FixtureSandbox())
+    report = json.loads(
+        (work / "stages/compare/agreement.json").read_text(encoding="utf-8")
+    )
+    assert report["samples"]["fp16_run"] == {"001": 1.0, "2": 1.0}
+
+
 def test_fp16_rejection_stops_before_profiling(
     delivery: tuple[Path, Path, dict[str, Any]],
 ) -> None:

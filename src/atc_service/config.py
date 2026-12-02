@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
+from atc_tools import DEFAULT_MAX_CALIBRATION_SAMPLES
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -33,6 +35,7 @@ class Settings:
     submission_policy: Path | None = None
     submission_archive: Path | None = None
     submission_collectors: tuple[str, ...] = ()
+    max_calibration_samples: int = DEFAULT_MAX_CALIBRATION_SAMPLES
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -81,6 +84,11 @@ class Settings:
             ascend_device=int(devices[0]) if devices else None,
             cpu_slots=int(os.environ.get("ATC_CPU_SLOTS", 2)),
             compile_slots=int(os.environ.get("ATC_COMPILE_SLOTS", 1)),
+            max_calibration_samples=int(
+                os.environ.get(
+                    "ATC_MAX_CALIBRATION_SAMPLES", DEFAULT_MAX_CALIBRATION_SAMPLES
+                )
+            ),
             scratch_bytes=int(os.environ.get("ATC_SCRATCH_BYTES", 4 * 1024**3)),
             run_as_root=os.environ.get("ATC_RUN_AS_ROOT") == "1",
             submission_rootfs=_optional_path("ATC_SUBMISSION_ROOTFS"),
@@ -105,6 +113,8 @@ class Settings:
             raise ValueError("ATC_AMCT_TARGETS may contain 310B4 and 910B2.")
         if self.ascend_device is not None and self.ascend_device < 0:
             raise ValueError("The physical NPU device ID must be nonnegative.")
+        if self.max_calibration_samples < 1:
+            raise ValueError("ATC_MAX_CALIBRATION_SAMPLES must be a positive integer.")
         submission_paths = (
             self.submission_rootfs,
             self.submission_policy,
