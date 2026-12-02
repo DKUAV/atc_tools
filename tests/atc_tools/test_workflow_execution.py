@@ -4,24 +4,29 @@ import json
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 from zipfile import ZipFile
 
+import cv2
 import numpy as np
 import pytest
 from onnx import TensorProto, helper, save
 
 from atc_tools.executor import main as execute_task
 from atc_tools.inference import workflow_om
-from atc_tools.model.tensor_io import Array, read_outputs, save_outputs
+from atc_tools.model.tensor_io import Array, Tensor, read_outputs, save_outputs
+from atc_tools.submission_data import Result, Task
+from atc_tools.submission_sandbox import Sandbox
 from atc_tools.workflow import run_workflow
 from atc_tools.workflow_archive import pack_results, unpack_results
 
 
+@pytest.mark.parametrize("cpp", ["none", "success", "error"])
 def test_real_workflow_build_and_verify(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cpp: str
 ) -> None:
     """Use separate compile and device phases and publish both INT8 verdicts.
 
@@ -29,6 +34,8 @@ def test_real_workflow_build_and_verify(
     ----------
     tmp_path, monkeypatch
         Private task paths and replacements for the Ascend subprocesses.
+    cpp
+        Built-in preprocessing, successful callbacks, or a postprocessing error.
     """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -55,6 +62,46 @@ def test_real_workflow_build_and_verify(
         np.asarray([[1, 1]], dtype=np.float32),
         allow_pickle=False,
     )
+    if cpp != "none":
+        ok, image = cv2.imencode(".png", np.asarray([[[0, 0, 255]]], dtype=np.uint8))
+        assert ok
+        (inputs / "dataset" / "batch.npy").unlink()
+        (inputs / "dataset" / "batch.png").write_bytes(image.tobytes())
+        (inputs / "algorithm.cpp").write_text("// Callback fixture", encoding="utf-8")
+
+        def init_callback(
+            _sandbox: Sandbox, root: Path, timeout: int, limit: int
+        ) -> None:
+            """Check how the executor carries startup sandbox settings."""
+            assert root == tmp_path and timeout == 10 and limit == 1024**2
+
+        def compile_callback(_sandbox: Sandbox, source: Path, executable: Path) -> None:
+            """Represent the sandbox-compiled program in each workflow phase."""
+            executable.write_bytes(source.read_bytes())
+
+        def invoke_callback(
+            _sandbox: Sandbox,
+            executable: Path,
+            values: Mapping[str, Array],
+            _work: Path,
+            *,
+            specs: list[Tensor] | None = None,
+            task: Task | None = None,
+        ) -> dict[str, Array] | Result:
+            """Check RGB and named output inputs and return the selected task result."""
+            assert executable.is_file()
+            if specs is not None:
+                assert specs[0].name == "input"
+                assert values["input"].tolist() == [[[255, 0, 0]]]
+                return {"input": np.asarray([[1, 1]], dtype=np.float32)}
+            assert task == "classification" and list(values) == ["output"]
+            if cpp == "error":
+                raise ValueError("Fixture postprocessing rejected an output.")
+            return Result(class_id=int(values["output"].argmax()))
+
+        monkeypatch.setattr(Sandbox, "__init__", init_callback)
+        monkeypatch.setattr(Sandbox, "compile", compile_callback)
+        monkeypatch.setattr(Sandbox, "invoke", invoke_callback)
     commands: list[str] = []
     device_arguments: list[list[str]] = []
     deployment: Path | None = None
@@ -100,7 +147,7 @@ def test_real_workflow_build_and_verify(
             save_outputs(
                 outputs,
                 {
-                    "output": np.asarray(
+                    ("output" if cpp == "none" else "producer:0:output"): np.asarray(
                         [[1, 1] if model == b"baseline" else [3, 3]], dtype=np.float32
                     )
                 },
@@ -144,6 +191,9 @@ def test_real_workflow_build_and_verify(
             },
         },
     }
+    if cpp != "none":
+        request["workflow"]["cpp"] = {"task": "classification"}
+        request["callback_sandbox"] = {"root": str(tmp_path), "timeout": 10}
     run_workflow(inputs, build, {**request, "phase": "build"})
     assert commands == ["quantize", "compile", "baseline"]
     (inputs / "primary.om").write_bytes((build / "model.om").read_bytes())
@@ -151,6 +201,19 @@ def test_real_workflow_build_and_verify(
     run_workflow(inputs, verify, {**request, "phase": "verify", "physical_device": 5})
     assert commands == ["quantize", "compile", "baseline", "infer", "infer", "profile"]
     assert device_arguments == [["--physical-device", "5"]] * 3
+    accuracy = json.loads((verify / "accuracy.json").read_text(encoding="utf-8"))
+    if cpp == "success":
+        assert accuracy["summary"]["postprocess"] == {
+            "scores": {"onnx_vs_om": 1.0, "floating_om_vs_int8_om": 1.0},
+            "errors": 0,
+        }
+    elif cpp == "error":
+        assert accuracy["summary"]["postprocess"] == {"scores": {}, "errors": 1}
+        assert (
+            "Fixture postprocessing" in accuracy["samples"][0]["postprocess"]["error"]
+        )
+    else:
+        assert "postprocess" not in accuracy["summary"]
     assert (
         json.loads((verify / "accuracy-onnx-vs-int8.json").read_text(encoding="utf-8"))[
             "failed_samples"

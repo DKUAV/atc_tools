@@ -16,7 +16,7 @@ import numpy as np
 
 from atc_tools import DEFAULT_MAX_CALIBRATION_SAMPLES
 from atc_tools.model.onnx import inspect_onnx
-from atc_tools.model.tensor_io import Array, read_outputs
+from atc_tools.model.tensor_io import read_outputs, rename_outputs
 from atc_tools.model.workflow_inputs import model_inputs
 from atc_tools.submission_data import (
     AcceptancePolicy,
@@ -87,40 +87,6 @@ def _load_prediction(path: Path) -> Result:
         ),
         np.load(semantic, allow_pickle=False) if semantic.is_file() else None,
     )
-
-
-def _rename_outputs(outputs: dict[str, Array], names: list[str]) -> dict[str, Array]:
-    """Map runtime output aliases without guessing when names are ambiguous."""
-    exact = set(outputs) & set(names)
-
-    def is_alias(key: str, name: str) -> bool:
-        """Recognize the ATC ONNX operator:index:output descriptor."""
-        if key == name + ":0":
-            return True
-        operator, delimiter, index = key.removesuffix(":" + name).rpartition(":")
-        return bool(
-            key.endswith(":" + name)
-            and operator
-            and delimiter
-            and index.isascii()
-            and index.isdecimal()
-        )
-
-    normalized = {
-        name: [name]
-        if name in exact
-        else [key for key in outputs if key not in exact and is_alias(key, name)]
-        for name in names
-    }
-    if (
-        len(outputs) != len(names)
-        or any(len(matches) != 1 for matches in normalized.values())
-        or len({matches[0] for matches in normalized.values()}) != len(names)
-    ):
-        raise ValueError(
-            f"Cannot map OM output names {list(outputs)} to ONNX names {names}."
-        )
-    return {name: outputs[matches[0]] for name, matches in normalized.items()}
 
 
 def run_submission(
@@ -244,7 +210,7 @@ def run_submission(
                     check=True,
                 )
             for sample in validation:
-                values = _rename_outputs(read_outputs(raw / sample.name), output_names)
+                values = rename_outputs(read_outputs(raw / sample.name), output_names)
                 output = sandbox.invoke(
                     program, values, destination, task=dataset.info.task
                 )

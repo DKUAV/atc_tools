@@ -9,6 +9,7 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
+from pathlib import Path
 from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID, uuid4
@@ -501,6 +502,12 @@ class Store:
                     409, "Run a successful ONNX inspection before using the model."
                 )
             if workflow is not None:
+                if cpp := workflow.get("cpp"):
+                    source = self._require_asset(
+                        db, owner, session_id, UUID(cpp["source_id"]), ["dataset"]
+                    )
+                    if Path(source["filename"]).suffix.lower() != ".cpp":
+                        raise ResourceError(422, "Upload a .cpp callback source file.")
                 if workflow.get("primary_id"):
                     kind = "simulated_om" if simulated else "om"
                     primary = self._require_asset(

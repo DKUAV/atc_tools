@@ -198,6 +198,19 @@ export function Workbenches() {
             <p id="checks-unavailable" className="mode-note" hidden>当前部署未配置 910B2 运行设备。请联系管理员启用精度对比和 msprof 性能采集。</p>
             <div id="calibration-set" hidden></div>
             <div id="validation-set" hidden></div>
+            <div id="cpp-options" className="input-options" hidden>
+              <FilePicker id="cpp-picker" inputId="cpp-file" accept=".cpp" title="C++ 前后处理（可选）" help="使用与提交工作台相同的接口。校准和验证输入使用图片。" fileNameId="cpp-file-name" />
+              <div className="picker-actions"><Button id="clear-cpp" className="quiet" htmlType="button" type="text" hidden>移除源码</Button></div>
+              <label id="cpp-task-option" hidden>后处理任务类型
+                <select id="cpp-task" defaultValue="">
+                  <option value="">请选择任务类型</option>
+                  <option value="classification">分类</option>
+                  <option value="detection">目标检测</option>
+                  <option value="semantic_segmentation">语义分割</option>
+                  <option value="instance_segmentation">实例分割</option>
+                </select>
+              </label>
+            </div>
             <fieldset id="preparation" className="options" hidden>
               <legend>输入预处理</legend>
               <p className="help">校准集和验证集共用此配置。先处理尺寸，再处理数值。</p>
@@ -231,6 +244,7 @@ export function Workbenches() {
               <div className="section-head"><h3 id="task-title">任务详情</h3><Button id="cancel" className="quiet" htmlType="button" type="text" hidden>取消任务</Button></div>
               <p id="task-message" className="help" aria-live="polite" hidden></p>
               <p id="accuracy-verdict" className="mode-note" hidden></p>
+              <p id="postprocess-verdict" className="mode-note" hidden></p>
               <div id="retry-panel" hidden>
                 <details id="retry-inputs"><summary>更换验证集</summary><div id="retry-dataset"></div></details>
                 <div id="retry-actions" className="picker-actions"></div>

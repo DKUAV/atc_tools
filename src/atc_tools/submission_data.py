@@ -212,11 +212,8 @@ class Dataset:
 
     def image(self, prefix: str, name: str) -> Image:
         """Decode the named input as an RGB image."""
-        source = np.frombuffer(self.read(self.member(prefix, name)), dtype=np.uint8)
-        decoded = cv2.imdecode(source, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
-        if decoded is None or decoded.shape[0] * decoded.shape[1] > 16_777_216:
-            raise ValueError(f"Invalid or oversized image {prefix}/{name}.")
-        return cast(Image, cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB))
+        member = self.member(prefix, name)
+        return decode_rgb_image(self.read(member), member)
 
     def golden(self, sample: str, expected: Expected) -> Result:
         """Load the approved task representation from validation-only inputs."""
@@ -237,6 +234,38 @@ class Dataset:
                 self.read(self.member(prefix, name)), binary
             ),
         )
+
+
+def decode_rgb_image(data: bytes, name: str) -> Image:
+    """Decode one RGB uint8 callback input without applying EXIF orientation.
+
+    Parameters
+    ----------
+    data
+        Encoded image bytes.
+    name
+        Image filename used in diagnostics.
+
+    Returns
+    -------
+    Image
+        Interleaved RGB image at the decoded dimensions.
+
+    Raises
+    ------
+    ValueError
+        The image cannot be decoded or exceeds the pixel limit.
+    """
+    try:
+        decoded = cv2.imdecode(
+            np.frombuffer(data, dtype=np.uint8),
+            cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION,
+        )
+    except cv2.error as error:
+        raise ValueError(f"Invalid or oversized image {name}.") from error
+    if decoded is None or decoded.shape[0] * decoded.shape[1] > 16_777_216:
+        raise ValueError(f"Invalid or oversized image {name}.")
+    return cast(Image, cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB))
 
 
 def decode_mask(data: bytes, binary: bool) -> Mask:
