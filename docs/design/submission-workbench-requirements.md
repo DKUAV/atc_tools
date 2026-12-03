@@ -88,6 +88,8 @@ Reject incomplete input mappings, missing or invalid golden data, and references
 
 The public V1 header is `include/atc_submission_v1.hpp` in the `atc_tools` repository. The uploaded source and the sandbox runner compile against the same header with C++17 and the OpenCV core, imgproc, and imgcodecs modules. Submitters may use the platform-provided `vision_process_compiler` library (AIP). The public interface uses standard C++ and OpenCV types.
 
+The [CMake demo](../../examples/cpp_processing/README.md) builds and runs an uploadable pair of callbacks using a local image and demo scores.
+
 ```cpp
 namespace atc::submission::v1 {
 
