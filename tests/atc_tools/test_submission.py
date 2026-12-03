@@ -20,7 +20,7 @@ from onnx import TensorProto, helper, save
 
 from atc_tools.model.tensor_io import Array, Tensor, save_outputs
 from atc_tools.submission_data import Dataset, Object, Result, Task, agreement
-from atc_tools.submission_sandbox import Sandbox, _inputs, _spec
+from atc_tools.submission_sandbox import Sandbox, _inputs, _prediction, _spec
 from atc_tools.submission_workflow import run_submission
 
 
@@ -255,6 +255,18 @@ def test_dataset_and_protocol_reject_unexpected_fields(
     )
     values = _inputs(BytesIO(reversed_wire), [spec, extra])
     assert values["aux"].tolist() == [2**54]
+
+
+def test_prediction_variant_detection() -> None:
+    """Infer empty prediction variants from the wire tag and reject mismatches."""
+    detection = struct.pack("<II", 1, 0)
+    instances = struct.pack("<II", 3, 0)
+    assert _prediction(BytesIO(detection), None) == ("detection", Result())
+    assert _prediction(BytesIO(instances), None) == ("instance_segmentation", Result())
+    with pytest.raises(ValueError, match="different task type"):
+        _prediction(BytesIO(detection), "instance_segmentation")
+    with pytest.raises(ValueError, match="unknown prediction type"):
+        _prediction(BytesIO(struct.pack("<I", 4)), None)
 
 
 def test_all_prediction_agreements() -> None:

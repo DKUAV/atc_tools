@@ -329,24 +329,25 @@ class CppCallbacks:
 
     def compare(
         self,
-        task: Task,
         onnx: dict[str, Array],
         om: dict[str, Array] | None,
         baseline: dict[str, Array] | None,
-    ) -> dict[str, object]:
+        *,
+        expected: Task | None = None,
+    ) -> tuple[Task, dict[str, object]]:
         """Compare structured predictions obtained from the same callback.
 
         Parameters
         ----------
-        task
-            Expected prediction variant.
         onnx, om, baseline
             Named model outputs. OM outputs are absent in simulation.
+        expected
+            Task established by an earlier sample, if available.
 
         Returns
         -------
-        dict[str, object]
-            Reference prediction details and available postprocessing scores.
+        tuple[Task, dict[str, object]]
+            Detected task, reference details, and available postprocessing scores.
 
         Raises
         ------
@@ -354,34 +355,37 @@ class CppCallbacks:
             A model output cannot be mapped or a callback result is invalid.
         """
 
-        def predict(outputs: dict[str, Array]) -> Result:
-            """Decode one prediction in the configured variant using ONNX names."""
+        def predict(
+            outputs: dict[str, Array], required: Task | None
+        ) -> tuple[Task, Result]:
+            """Decode one prediction and check the task against the reference."""
             named = rename_outputs(outputs, list(onnx))
-            result = self.sandbox.invoke(
-                self.program, named, self.program.parent, task=task
-            )
-            if not isinstance(result, Result):
+            result = self.sandbox.invoke(self.program, named, self.program.parent)
+            if not isinstance(result, tuple):
                 raise ValueError("Postprocessing did not return a prediction.")
+            if required is not None and result[0] != required:
+                raise ValueError("Postprocessing returned a different task type.")
             return result
 
-        reference = predict(onnx)
+        task, reference = predict(onnx, expected)
         report: dict[str, object] = {
+            "task": task,
             "onnx": {
                 "class_id": reference.class_id,
                 "objects": len(reference.objects),
                 "mask_shape": list(reference.mask.shape)
                 if reference.mask is not None
                 else None,
-            }
+            },
         }
         if om is not None:
-            observed = predict(om)
+            _, observed = predict(om, task)
             report["onnx_vs_om"] = agreement(task, reference, observed, 0.5)
             if baseline is not None:
                 report["floating_om_vs_int8_om"] = agreement(
-                    task, predict(baseline), observed, 0.5
+                    task, predict(baseline, task)[1], observed, 0.5
                 )
-        return report
+        return task, report
 
 
 def _accuracy(
@@ -457,6 +461,7 @@ def _accuracy(
         )
         names = [item.name for item in cpu.get_outputs()]
         rows = []
+        expected = (workflow.get("cpp") or {}).get("task")
         for sample in samples:
             feeds = {
                 tensor.name: np.load(sample / f"input_{index}.npy", allow_pickle=False)
@@ -483,8 +488,8 @@ def _accuracy(
                     )
             if callbacks is not None:
                 try:
-                    row["postprocess"] = callbacks.compare(
-                        workflow["cpp"]["task"], reference, observed, floating_outputs
+                    expected, row["postprocess"] = callbacks.compare(
+                        reference, observed, floating_outputs, expected=expected
                     )
                 except TOOL_ERRORS as error:
                     row["postprocess"] = {"error": str(error)[:1024]}
@@ -537,6 +542,12 @@ def _write_accuracy(
             "scores": scores,
             "errors": sum("error" in prediction for prediction in predictions),
         }
+        task = next(
+            (prediction["task"] for prediction in predictions if "task" in prediction),
+            None,
+        )
+        if task is not None:
+            summary["postprocess"]["task"] = task
     destination.with_name("accuracy-summary.json").write_text(
         json.dumps(summary), encoding="utf-8"
     )

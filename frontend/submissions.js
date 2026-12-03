@@ -2,7 +2,7 @@ import { drawTimeline, elapsedTime } from "./components.jsx";
 import { matchesDeclaredShape } from "./datasets.js";
 import { mountLogPanel } from "./log-panel.js";
 import { createStageLog } from "./stage-logs.js";
-import { focusPicker } from "./uploads.js";
+import { focusPicker, matchesFileExtension } from "./uploads.js";
 
 const byId = (id) => document.getElementById(id);
 const labels = {
@@ -216,12 +216,13 @@ export function mountSubmissions(api) {
   }
 
   function validFile(input, file) {
-    return file?.size > 0 && file.size <= session?.max_upload_bytes && file.name.toLowerCase().endsWith(input.accept);
+    return file?.size > 0 && file.size <= session?.max_upload_bytes && matchesFileExtension(file.name, input.accept);
   }
 
   function fileError(zone, input) {
     const title = zone.querySelector(".upload-title").textContent;
-    announce(`请为${title}选择一个大小在限制内的非空 ${input.accept} 文件。`);
+    const extensions = input.accept.split(",").join(" 或 ");
+    announce(`请为${title}选择一个大小在限制内的非空 ${extensions} 文件。`);
     focusPicker(zone);
   }
 

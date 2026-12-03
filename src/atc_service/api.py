@@ -27,7 +27,13 @@ from atc_service.sessions import (
     open_session,
     read_session,
 )
-from atc_service.store import FileRecord, ResourceError, Row, Store
+from atc_service.store import (
+    CPP_SOURCE_EXTENSIONS,
+    FileRecord,
+    ResourceError,
+    Row,
+    Store,
+)
 from atc_service.submissions import SubmissionRequest, Submissions
 from atc_service.workflows import (
     DATASET_EXTENSIONS,
@@ -1343,7 +1349,7 @@ def create_app(settings: Settings) -> FastAPI:
         purpose: Literal["source", "dataset", "calibration", "validation"],
         request: Request,
         session: Session,
-        filename: Annotated[str, Query(min_length=5, max_length=200)],
+        filename: Annotated[str, Query(min_length=4, max_length=200)],
     ) -> Asset:
         """Accept a session-owned dataset or C++ source for either workbench."""
         if not submissions.available() and not (
@@ -1355,7 +1361,7 @@ def create_app(settings: Settings) -> FastAPI:
             filename,
             lambda record: store.add_asset(session.owner, record, session.id),
             "dataset",
-            {".cpp" if purpose == "source" else ".zip"},
+            set(CPP_SOURCE_EXTENSIONS) if purpose == "source" else {".zip"},
         )
         return Asset.model_validate(row)
 

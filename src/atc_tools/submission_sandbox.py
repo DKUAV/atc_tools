@@ -51,7 +51,7 @@ _DTYPES = (
     "bool",
 )
 _MAX_TENSOR = 128 * 1024**2
-_TASKS = (
+_TASKS: tuple[Task, ...] = (
     "classification",
     "detection",
     "semantic_segmentation",
@@ -140,9 +140,31 @@ def _inputs(source: BinaryIO, specs: list[Tensor]) -> dict[str, Array]:
     return values
 
 
-def _prediction(source: BinaryIO, task: Task) -> Result:
-    """Decode and validate one bounded postprocessing response."""
-    if _u32(source) != _TASKS.index(task):
+def _prediction(source: BinaryIO, expected: Task | None) -> tuple[Task, Result]:
+    """Decode a bounded response and optionally enforce the declared task.
+
+    Parameters
+    ----------
+    source
+        Binary response written by the isolated C++ runner.
+    expected
+        Required task type, or None to infer it from the response.
+
+    Returns
+    -------
+    tuple[Task, Result]
+        Detected task type and validated prediction.
+
+    Raises
+    ------
+    ValueError
+        The response has an invalid variant, task mismatch, or invalid payload.
+    """
+    variant = _u32(source)
+    if variant >= len(_TASKS):
+        raise ValueError("Postprocessing returned an unknown prediction type.")
+    task = _TASKS[variant]
+    if expected is not None and task != expected:
         raise ValueError("Postprocessing returned a different task type.")
     masks: dict[str, bytes] = {}
 
@@ -180,7 +202,7 @@ def _prediction(source: BinaryIO, task: Task) -> Result:
         """Decode an inline runner mask with the dataset limits."""
         return decode_mask(masks.pop(key), binary)
 
-    return decode_result(task, Expected.model_validate(result), load_mask)
+    return task, decode_result(task, Expected.model_validate(result), load_mask)
 
 
 class _ArgumentComparison(Structure):
@@ -403,8 +425,28 @@ class Sandbox:
         *,
         specs: list[Tensor] | None = None,
         task: Task | None = None,
-    ) -> dict[str, Array] | Result:
-        """Run a single callback in a fresh sandbox and decode its bounded output."""
+    ) -> dict[str, Array] | Result | tuple[Task, Result]:
+        """Run one callback and decode its bounded output.
+
+        Parameters
+        ----------
+        executable
+            Sandboxed callback program.
+        tensors
+            Named input tensors supplied to the callback.
+        work
+            Private workspace for the runner protocol.
+        specs
+            Required model inputs when running preprocessing.
+        task
+            Expected prediction type for postprocessing, or None to detect it.
+
+        Returns
+        -------
+        dict[str, Array] or Result or tuple[Task, Result]
+            Prepared inputs, a prediction for a known task, or a detected task
+            paired with its prediction.
+        """
         mode = "preprocess" if specs is not None else "postprocess"
         with TemporaryDirectory(dir=work) as directory:
             request, output = (
@@ -420,6 +462,5 @@ class Sandbox:
             with output.open("rb") as response:
                 if specs is not None:
                     return _inputs(response, specs)
-                if task is None:
-                    raise ValueError("Missing postprocessing task.")
-                return _prediction(response, task)
+                detected, prediction = _prediction(response, task)
+                return prediction if task is not None else (detected, prediction)

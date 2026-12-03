@@ -44,7 +44,7 @@ def main() -> None:
     browser.wait(inspection)
     source = json.loads(
         browser.call(
-            "/web/api/submission-files/source?filename=algorithm.cpp",
+            "/web/api/submission-files/source?filename=a.cc",
             201,
             Path(__file__).with_name("submission_fixture.cpp").read_bytes(),
             headers,

@@ -24,7 +24,7 @@ from atc_tools.workflow import run_workflow
 from atc_tools.workflow_archive import pack_results, unpack_results
 
 
-@pytest.mark.parametrize("cpp", ["none", "success", "error"])
+@pytest.mark.parametrize("cpp", ["none", "success", "error", "mismatch"])
 def test_real_workflow_build_and_verify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cpp: str
 ) -> None:
@@ -35,7 +35,7 @@ def test_real_workflow_build_and_verify(
     tmp_path, monkeypatch
         Private task paths and replacements for the Ascend subprocesses.
     cpp
-        Built-in preprocessing, successful callbacks, or a postprocessing error.
+        Built-in preprocessing, successful callbacks, or invalid postprocessing.
     """
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -87,17 +87,19 @@ def test_real_workflow_build_and_verify(
             *,
             specs: list[Tensor] | None = None,
             task: Task | None = None,
-        ) -> dict[str, Array] | Result:
-            """Check RGB and named output inputs and return the selected task result."""
+        ) -> dict[str, Array] | tuple[Task, Result]:
+            """Check named inputs and simulate the variant reported by the runner."""
             assert executable.is_file()
             if specs is not None:
                 assert specs[0].name == "input"
                 assert values["input"].tolist() == [[[255, 0, 0]]]
                 return {"input": np.asarray([[1, 1]], dtype=np.float32)}
-            assert task == "classification" and list(values) == ["output"]
+            assert task is None and list(values) == ["output"]
             if cpp == "error":
                 raise ValueError("Fixture postprocessing rejected an output.")
-            return Result(class_id=int(values["output"].argmax()))
+            if cpp == "mismatch" and values["output"][0, 0] == 3:
+                return "detection", Result()
+            return "classification", Result(class_id=int(values["output"].argmax()))
 
         monkeypatch.setattr(Sandbox, "__init__", init_callback)
         monkeypatch.setattr(Sandbox, "compile", compile_callback)
@@ -192,7 +194,7 @@ def test_real_workflow_build_and_verify(
         },
     }
     if cpp != "none":
-        request["workflow"]["cpp"] = {"task": "classification"}
+        request["workflow"]["cpp"] = {"source_id": "fixture"}
         request["callback_sandbox"] = {"root": str(tmp_path), "timeout": 10}
     run_workflow(inputs, build, {**request, "phase": "build"})
     assert commands == ["quantize", "compile", "baseline"]
@@ -206,12 +208,14 @@ def test_real_workflow_build_and_verify(
         assert accuracy["summary"]["postprocess"] == {
             "scores": {"onnx_vs_om": 1.0, "floating_om_vs_int8_om": 1.0},
             "errors": 0,
+            "task": "classification",
         }
-    elif cpp == "error":
+    elif cpp in {"error", "mismatch"}:
         assert accuracy["summary"]["postprocess"] == {"scores": {}, "errors": 1}
-        assert (
-            "Fixture postprocessing" in accuracy["samples"][0]["postprocess"]["error"]
+        message = (
+            "different task type" if cpp == "mismatch" else "Fixture postprocessing"
         )
+        assert message in accuracy["samples"][0]["postprocess"]["error"]
     else:
         assert "postprocess" not in accuracy["summary"]
     assert (

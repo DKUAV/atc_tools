@@ -57,7 +57,7 @@ class Preparation(Selection):
 
 
 class CppProcessing(Selection):
-    """Select a session-owned callback source and its optional comparison task."""
+    """Select a session-owned callback source and accept a legacy task hint."""
 
     source_id: UUID
     task: Task | None = None
@@ -297,17 +297,16 @@ def resolve_workflow(body: Conversion, preset: Preset) -> dict[str, object]:
         raise ResourceError(
             422, "Provide a validation set when comparison or profiling is selected."
         )
-    if body.cpp:
-        if not (body.calibration or body.validation):
-            raise ResourceError(
-                422, "C++ processing requires calibration or validation images."
-            )
-        if body.compare and body.cpp.task is None:
-            raise ResourceError(
-                422, "Select a task type for C++ postprocessing comparison."
-            )
+    if body.cpp and not (body.calibration or body.validation):
+        raise ResourceError(
+            422, "C++ processing requires calibration or validation images."
+        )
     prep = body.preparation
-    if prep.values == "custom" and (not prep.mean or len(prep.mean) != len(prep.std)):
+    if (
+        not body.cpp
+        and prep.values == "custom"
+        and (not prep.mean or len(prep.mean) != len(prep.std))
+    ):
         raise ResourceError(
             422, "Enter matching mean and positive standard deviation values."
         )

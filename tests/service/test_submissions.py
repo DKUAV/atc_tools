@@ -97,9 +97,9 @@ def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
         else ("model", "source", "dataset")
     )
     for purpose in purposes:
-        filename = INPUTS[purpose]
+        filename = "algorithm.CC" if split and purpose == "source" else INPUTS[purpose]
         identifier = uuid4()
-        payload = filename.encode()
+        payload = INPUTS[purpose].encode()
         (assets / str(identifier)).write_bytes(payload)
         store.add_asset(
             alice.owner,

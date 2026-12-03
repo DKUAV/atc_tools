@@ -30,6 +30,9 @@ export function mountDataset(container, title, changed) {
   const defaultHelp = help.textContent;
   const actions = container.querySelector(".picker-actions");
   const count = container.querySelector("[data-count]");
+  const formatError = container.querySelector("[data-format-error]");
+  const filePicker = container.querySelector('[data-mode="files"]');
+  const defaultAccept = filePicker.accept;
   const guidance = container.querySelector("[data-mapping]");
   container.querySelector("[data-upload-title]").textContent = title;
   zone.setAttribute("aria-label", title);
@@ -40,6 +43,7 @@ export function mountDataset(container, title, changed) {
   let files = [];
   let reading = false;
   let selection = 0;
+  const hasNonImages = () => files.some(({ file }) => !imageFile.test(file.name));
 
   function showActions(open) {
     actions.hidden = !open;
@@ -109,6 +113,8 @@ export function mountDataset(container, title, changed) {
       container.hidden = !visible;
       if (!visible) showActions(false);
       help.textContent = imagesOnly ? "点击选择或拖入 JPG、JPEG、PNG 图片或文件夹" : defaultHelp;
+      filePicker.accept = imagesOnly ? ".jpg,.jpeg,.png" : defaultAccept;
+      formatError.hidden = !imagesOnly || !hasNonImages();
       guidance.hidden = inputs.length < 2;
       guidance.textContent = inputs.length > 1
         ? `按输入分目录 input_0、input_1 等，同一样本的文件名主体相同。多选文件时用 sample.input_0.${imagesOnly ? "jpg" : "npy"} 这类命名。${inputs.map(({ name }, index) => `input_${index} = ${name}`).join("，")}`
@@ -118,7 +124,7 @@ export function mountDataset(container, title, changed) {
     samples(inputCount, limit, imagesOnly = false) {
       if (reading) throw new Error(`正在读取${title}。`);
       if (!files.length) throw new Error(`请添加${title}。`);
-      if (imagesOnly && files.some(({ file }) => !imageFile.test(file.name))) {
+      if (imagesOnly && hasNonImages()) {
         throw new Error(`使用 C++ 预处理时，${title}请提供 JPG、JPEG 或 PNG 图片。`);
       }
       if (!inputCount || inputCount > 16) throw new Error("数据集工作流支持 1 到 16 个模型输入。");
