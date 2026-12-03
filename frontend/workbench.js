@@ -3,7 +3,7 @@ import { captureInputSettings, inputSettings, mountDataset, renderInputSettings 
 import { mountLogPanel } from "./log-panel.js";
 import { createStageLog } from "./stage-logs.js";
 import { mountSubmissions } from "./submissions.js";
-import { focusPicker, pickedFiles, preventFileNavigation } from "./uploads.js";
+import { bindDrop, focusPicker, matchesFileExtension, pickedFiles, preventFileNavigation } from "./uploads.js";
 
 const $ = (id) => document.getElementById(id);
 const apiRoot = "/web/api";
@@ -11,6 +11,8 @@ const connectionError = "无法连接服务，请检查网络后重试。";
 const modelUpload = $("model-upload");
 const modelPicker = $("model");
 const cppPicker = $("cpp-picker");
+const pickCpp = $("pick-cpp");
+const replaceCpp = $("replace-cpp");
 const stateText = {
   idle: "未开始", uploading: "上传中", queued: "排队中", running: "进行中",
   succeeded: "已完成", failed: "失败", cancelled: "已取消", pending: "未开始", skipped: "已跳过",
@@ -120,11 +122,9 @@ function configuration() {
   const limit = session.max_upload_bytes;
   const calibration = options.calibration ? dataset.calibration.samples(inputs.length, limit, options.cpp) : [];
   const validation = options.validation ? dataset.validation.samples(inputs.length, limit, options.cpp) : [];
-  const task = options.cpp && options.compare ? $("cpp-task").value : null;
-  if (task === "") throw new Error("请选择后处理任务类型。");
   const raw = options.calibration && dataset.calibration.hasBinary() || options.validation && dataset.validation.hasBinary();
   return { calibration, validation, compare: options.compare, profile: options.profile,
-    ...(options.cpp ? { cpp: { task } } : {}),
+    ...(options.cpp ? { cpp: {} } : {}),
     ...inputSettings(inputs, !options.cpp && (options.calibration || options.validation), raw) };
 }
 
@@ -150,14 +150,15 @@ function refreshStart() {
   $("checks-unavailable").hidden = options.preset?.target !== "910B2" || options.preset.checks;
   dataset.calibration.show(options.calibration, inputs, options.cpp);
   dataset.validation.show(options.validation, inputs, options.cpp);
-  $("cpp-options").hidden = !options.cppEnabled;
-  $("cpp-task-option").hidden = !options.cpp || !options.compare;
-  $("cpp-task").disabled = busy;
-  $("clear-cpp").hidden = !cppSource;
+  $("processing").hidden = !options.calibration && !options.validation;
+  $("cpp-controls").hidden = !options.cppEnabled;
+  pickCpp.hidden = options.cpp;
+  $("cpp-source").hidden = !options.cpp;
   $("clear-cpp").disabled = busy;
-  $("cpp-file-name").hidden = !cppSource;
+  replaceCpp.disabled = busy;
   $("cpp-file-name").textContent = cppSource?.file.name || "";
-  $("preparation").hidden = options.cpp || (!options.calibration && !options.validation);
+  $("preparation").hidden = options.cpp;
+  $("processing-or").hidden = !options.cppEnabled;
   $("padding").hidden = !["pad", "letterbox"].includes($("geometry").value);
   $("custom").hidden = $("values").value !== "custom";
   $("raw-bin").hidden = !(options.calibration && dataset.calibration.hasBinary() || options.validation && dataset.validation.hasBinary());
@@ -209,7 +210,6 @@ function resetForm() {
   dataset.calibration.clear();
   dataset.validation.clear();
   cppSource = undefined;
-  $("cpp-task").value = "";
   $("compare").checked = false;
   $("profile").checked = false;
   $("geometry").value = "keep";
@@ -406,9 +406,11 @@ function showVerification(job, view) {
     verdict.textContent = `${summary.postprocess ? "原始张量 · " : ""}${label} · ${summary.samples} 个样本`;
   }
   if (summary?.postprocess) {
-    const { scores, errors } = summary.postprocess;
+    const { scores, errors, task } = summary.postprocess;
     const labels = { onnx_vs_om: "ONNX 与 OM", floating_om_vs_int8_om: "浮点 OM 与 INT8 OM" };
+    const tasks = { classification: "分类", detection: "目标检测", semantic_segmentation: "语义分割", instance_segmentation: "实例分割" };
     const details = Object.entries(scores).map(([pair, score]) => `${labels[pair]} ${(score * 100).toFixed(1)}%`);
+    if (tasks[task]) details.unshift(tasks[task]);
     if (summary.simulated && errors < summary.samples) details.push("已执行 ONNX 后处理（模拟模式）");
     if (errors) details.push(`${errors} 个样本后处理失败，详情见日志`);
     postprocess.textContent = ["后处理结果", ...details].join(" · ");
@@ -702,20 +704,30 @@ modelPicker.addEventListener("change", () => {
   modelPicker.value = "";
   if (files.length) void uploadModel(files);
 });
-cppPicker.addEventListener("atc-files", ({ detail }) => {
-  const file = detail.length === 1 ? detail[0] : null;
-  if (!file?.name.toLowerCase().endsWith(".cpp") || !file.size || file.size > session?.max_upload_bytes || file.name.length > 200) {
-    message("请添加一个大小在限制内的非空 .cpp 文件。");
+function selectCpp(files) {
+  if (busy || !choices().cppEnabled) return;
+  const file = files.length === 1 ? files[0] : null;
+  if (!file || !matchesFileExtension(file.name, cppPicker.accept) || !file.size || file.size > session?.max_upload_bytes || file.name.length > 200) {
+    message("请添加一个大小在限制内的非空 .cpp 或 .cc 文件。");
     return;
   }
+  const moveFocus = document.activeElement === pickCpp;
   cppSource = { file };
   message("");
   changed();
+  if (moveFocus) replaceCpp.focus();
+}
+pickCpp.addEventListener("click", () => cppPicker.click());
+replaceCpp.addEventListener("click", () => cppPicker.click());
+cppPicker.addEventListener("change", () => {
+  if (cppPicker.files.length) selectCpp(cppPicker.files);
+  cppPicker.value = "";
 });
+bindDrop($("processing"), (transfer) => selectCpp(transfer.files));
 $("clear-cpp").addEventListener("click", () => {
   cppSource = undefined;
   changed();
-  focusPicker(cppPicker);
+  pickCpp.focus();
 });
 preventFileNavigation();
 

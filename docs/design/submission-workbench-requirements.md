@@ -13,7 +13,7 @@ Algorithm submitters upload the required files and provide the algorithm name, v
 ## Required inputs
 
 - One self-contained ONNX model with embedded weights. Show the model input names, shapes, and data types after inspection.
-- One C++ source file implementing `Preprocess` and `Postprocess` from the [C++ submission interface](#c-submission-interface).
+- One `.cpp` or `.cc` source file implementing `Preprocess` and `Postprocess` from the [C++ submission interface](#c-submission-interface).
 - Separate ZIP uploads for the calibration set and the validation set.
 - The contact and identification fields, including a required algorithm version in the workbench. Store the version and contact details as text so values such as `1.2.0-rc1` or a phone number with leading zeros survive export. The service also assigns a revision number in each submission series.
 

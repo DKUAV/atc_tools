@@ -127,6 +127,13 @@ select:disabled, input:disabled { cursor: default; opacity: .65; }
 .check input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--primary); }
 .input-options { display: grid; gap: .6rem; min-width: 0; overflow-wrap: anywhere; }
 .input-options fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.cpp-upload, .cpp-source { min-height: 3.6rem; padding: .55rem .65rem; }
+.cpp-source { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; border: 1px solid #dbe4ff; border-radius: .8rem; background: #f7f9ff; }
+.cpp-source .upload-copy { flex: 1 1 12rem; min-width: 0; }
+.cpp-source .picker-actions { margin-inline-start: auto; }
+#processing.drag-over :is(.cpp-upload, .cpp-source) { border-color: var(--primary); background: var(--primary-tint); }
+.processing-or { display: flex; align-items: center; gap: .6rem; font-size: .8125rem; }
+.processing-or::before, .processing-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 #raw-bin[open] > div { margin-top: .6rem; }
 .mode-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .65rem; padding: .65rem .8rem; border: 1px solid #dbe4ff; border-radius: .65rem; background: #f1f5ff; color: var(--primary-ink); font-size: .875rem; }
 .start-row { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; padding-top: .95rem; border-top: 1px solid var(--line); }

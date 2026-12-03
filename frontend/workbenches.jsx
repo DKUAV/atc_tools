@@ -1,6 +1,7 @@
 import React from "react";
 import { Button, Card, Layout } from "antd";
 import { FilePicker } from "./components.jsx";
+import { CPP_SOURCE_ACCEPT } from "./uploads.js";
 
 function Panel({ children, ...attributes }) {
   return <Card {...attributes} styles={{ body: { padding: 0 } }}>{children}</Card>;
@@ -105,7 +106,7 @@ export function Workbenches() {
                 <legend>模型输入尺寸</legend>
                 <div id="submission-shapes" className="input-options"></div>
               </fieldset>
-              <FilePicker name="source" accept=".cpp" title="C++ 源文件" help="点击选择或拖入包含前后处理函数的 .cpp 文件" fileNameId="submission-source-name" />
+              <FilePicker name="source" accept={CPP_SOURCE_ACCEPT} title="预处理/后处理 C++ 文件" help="点击选择或拖入 .cpp 或 .cc 文件" fileNameId="submission-source-name" />
               <FilePicker name="calibration" accept=".zip" title="校准集" help="上传含 calibration/ 的 .zip，用于 INT8 量化" fileNameId="submission-calibration-name" />
               <FilePicker name="validation" accept=".zip" title="验证集" help="上传含 validation/ 和 dataset.json 的 .zip，用于 Golden 对比" fileNameId="submission-validation-name" />
             </fieldset>
@@ -196,37 +197,50 @@ export function Workbenches() {
               <label className="check"><input type="checkbox" id="profile" />msprof 性能采集</label>
             </fieldset>
             <p id="checks-unavailable" className="mode-note" hidden>当前部署未配置 910B2 运行设备。请联系管理员启用精度对比和 msprof 性能采集。</p>
+            <fieldset id="processing" className="options" hidden>
+              <legend>前后处理</legend>
+              <div id="cpp-controls" hidden>
+                <button id="pick-cpp" className="upload-zone cpp-upload" type="button">
+                  <span className="upload-mark" aria-hidden="true"></span>
+                  <span>
+                    <strong className="upload-title">预处理/后处理 C++ 文件</strong>
+                    <span className="upload-help">点击选择或拖入 .cpp 或 .cc 文件</span>
+                  </span>
+                </button>
+                <div id="cpp-source" className="cpp-source" hidden>
+                  <div className="upload-copy">
+                    <span className="section-icon model-icon" aria-hidden="true"></span>
+                    <div>
+                      <strong id="cpp-file-name" className="upload-title" aria-live="polite"></strong>
+                      <span className="upload-help">校准集和验证集使用此文件处理。</span>
+                    </div>
+                  </div>
+                  <div className="picker-actions">
+                    <Button id="replace-cpp" htmlType="button" aria-describedby="cpp-file-name">更换源码</Button>
+                    <Button id="clear-cpp" className="quiet" htmlType="button" type="text">移除源码</Button>
+                  </div>
+                </div>
+                <input id="cpp-picker" type="file" accept={CPP_SOURCE_ACCEPT} hidden />
+              </div>
+              <div id="preparation" className="input-options">
+                <p id="processing-or" className="processing-or help" hidden>或使用内置配置</p>
+                <p className="help">校准集和验证集共用此配置。先处理尺寸，再处理数值。</p>
+                <div className="fields">
+                  <label>尺寸处理<select id="geometry"><option value="keep">保持原尺寸</option><option value="resize">缩放到目标尺寸</option><option value="pad">补边到目标尺寸</option><option value="letterbox">等比例缩放并补边</option></select></label>
+                  <label>输入布局<select id="layout"><option value="auto">自动识别</option><option value="nchw">NCHW / CHW</option><option value="nhwc">NHWC / HWC</option></select></label>
+                </div>
+                <label id="padding" hidden>补边值<input type="number" step="any" id="fill" defaultValue="0" /></label>
+                <label>数值处理<select id="values"><option value="raw">使用原值</option><option value="unit">除以 255</option><option value="imagenet">ImageNet 标准化</option><option value="custom">自定义标准化</option></select></label>
+                <div id="custom" className="input-options" hidden>
+                  <label>标准化前<select id="basis"><option value="raw">使用原值</option><option value="unit">先除以 255</option></select></label>
+                  <label>各通道均值<input id="mean" placeholder="0.485, 0.456, 0.406" /></label>
+                  <label>各通道标准差<input id="std" placeholder="0.229, 0.224, 0.225" /></label>
+                </div>
+                <details id="raw-bin" hidden><summary>指定 .bin 源尺寸或类型</summary><div id="raw-inputs" className="input-options"></div></details>
+              </div>
+            </fieldset>
             <div id="calibration-set" hidden></div>
             <div id="validation-set" hidden></div>
-            <div id="cpp-options" className="input-options" hidden>
-              <FilePicker id="cpp-picker" inputId="cpp-file" accept=".cpp" title="C++ 前后处理（可选）" help="使用与提交工作台相同的接口。校准和验证输入使用图片。" fileNameId="cpp-file-name" />
-              <div className="picker-actions"><Button id="clear-cpp" className="quiet" htmlType="button" type="text" hidden>移除源码</Button></div>
-              <label id="cpp-task-option" hidden>后处理任务类型
-                <select id="cpp-task" defaultValue="">
-                  <option value="">请选择任务类型</option>
-                  <option value="classification">分类</option>
-                  <option value="detection">目标检测</option>
-                  <option value="semantic_segmentation">语义分割</option>
-                  <option value="instance_segmentation">实例分割</option>
-                </select>
-              </label>
-            </div>
-            <fieldset id="preparation" className="options" hidden>
-              <legend>输入预处理</legend>
-              <p className="help">校准集和验证集共用此配置。先处理尺寸，再处理数值。</p>
-              <div className="fields">
-                <label>尺寸处理<select id="geometry"><option value="keep">保持原尺寸</option><option value="resize">缩放到目标尺寸</option><option value="pad">补边到目标尺寸</option><option value="letterbox">等比例缩放并补边</option></select></label>
-                <label>输入布局<select id="layout"><option value="auto">自动识别</option><option value="nchw">NCHW / CHW</option><option value="nhwc">NHWC / HWC</option></select></label>
-              </div>
-              <label id="padding" hidden>补边值<input type="number" step="any" id="fill" defaultValue="0" /></label>
-              <label>数值处理<select id="values"><option value="raw">使用原值</option><option value="unit">除以 255</option><option value="imagenet">ImageNet 标准化</option><option value="custom">自定义标准化</option></select></label>
-              <div id="custom" className="input-options" hidden>
-                <label>标准化前<select id="basis"><option value="raw">使用原值</option><option value="unit">先除以 255</option></select></label>
-                <label>各通道均值<input id="mean" placeholder="0.485, 0.456, 0.406" /></label>
-                <label>各通道标准差<input id="std" placeholder="0.229, 0.224, 0.225" /></label>
-              </div>
-              <details id="raw-bin" hidden><summary>指定 .bin 源尺寸或类型</summary><div id="raw-inputs" className="input-options"></div></details>
-            </fieldset>
             <div className="start-row">
               <Button id="start" className="primary" htmlType="submit" type="primary" aria-busy="false" disabled><span id="start-label">开始执行</span></Button>
               <p id="start-hint" className="help" aria-live="polite"></p>

@@ -1,3 +1,10 @@
+export const CPP_SOURCE_ACCEPT = ".cpp,.cc";
+
+export function matchesFileExtension(filename, accept) {
+  const name = filename.toLowerCase();
+  return accept.split(",").some((extension) => name.endsWith(extension.trim()));
+}
+
 function isFileDrag(event) {
   return event.dataTransfer?.types.includes("Files");
 }

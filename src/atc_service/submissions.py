@@ -23,7 +23,7 @@ from pydantic import (
 
 from atc_service.config import Settings
 from atc_service.sessions import BrowserSession
-from atc_service.store import ResourceError, Row, Store
+from atc_service.store import CPP_SOURCE_EXTENSIONS, ResourceError, Row, Store
 from atc_tools.submission_data import AcceptancePolicy, Task
 from atc_tools.submission_workflow import STAGES
 
@@ -203,7 +203,12 @@ class Submissions:
                 row = store._require_asset(
                     db, session.owner, session.id, identifier, [kind]
                 )
-                if Path(row["filename"]).suffix.lower() != Path(INPUTS[purpose]).suffix:
+                extensions = (
+                    CPP_SOURCE_EXTENSIONS
+                    if purpose == "source"
+                    else (Path(INPUTS[purpose]).suffix,)
+                )
+                if Path(row["filename"]).suffix.lower() not in extensions:
                     raise ResourceError(422, f"Invalid file type for {purpose}.")
                 if purpose == "model" and not row["validated"]:
                     raise ResourceError(

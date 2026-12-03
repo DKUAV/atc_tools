@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from atc_service.config import Settings
 
 Row = dict[str, Any]
+CPP_SOURCE_EXTENSIONS = (".cpp", ".cc")
 
 sqlite3.register_adapter(UUID, str)
 sqlite3.register_converter("uuid", lambda raw: UUID(raw.decode()))
@@ -506,8 +507,13 @@ class Store:
                     source = self._require_asset(
                         db, owner, session_id, UUID(cpp["source_id"]), ["dataset"]
                     )
-                    if Path(source["filename"]).suffix.lower() != ".cpp":
-                        raise ResourceError(422, "Upload a .cpp callback source file.")
+                    if (
+                        Path(source["filename"]).suffix.lower()
+                        not in CPP_SOURCE_EXTENSIONS
+                    ):
+                        raise ResourceError(
+                            422, "Upload a .cpp or .cc callback source file."
+                        )
                 if workflow.get("primary_id"):
                     kind = "simulated_om" if simulated else "om"
                     primary = self._require_asset(
