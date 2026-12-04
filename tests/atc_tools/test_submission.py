@@ -104,7 +104,7 @@ class FixtureSandbox(Sandbox):
         assert task == "classification"
         label = self.class_override
         return Result(
-            class_id=int(tensors["scores"].argmax()) if label is None else label
+            class_id=int(np.argmax(tensors["scores"])) if label is None else label
         )
 
 

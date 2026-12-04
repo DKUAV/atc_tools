@@ -99,7 +99,7 @@ def test_real_workflow_build_and_verify(
                 raise ValueError("Fixture postprocessing rejected an output.")
             if cpp == "mismatch" and values["output"][0, 0] == 3:
                 return "detection", Result()
-            return "classification", Result(class_id=int(values["output"].argmax()))
+            return "classification", Result(class_id=int(np.argmax(values["output"])))
 
         monkeypatch.setattr(Sandbox, "__init__", init_callback)
         monkeypatch.setattr(Sandbox, "compile", compile_callback)
