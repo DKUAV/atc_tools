@@ -42,7 +42,7 @@ def delivery(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
     )
     save(model, inputs / "model.onnx")
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / "service" / "submission_fixture.cpp",
+        Path(__file__).resolve().parents[1] / "service" / "submission_fixture.cc",
         inputs / "algorithm.cpp",
     )
     ok, png = cv2.imencode(".png", np.asarray([[[0, 0, 255]]], dtype=np.uint8))

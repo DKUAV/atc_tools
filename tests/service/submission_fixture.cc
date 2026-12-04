@@ -1,3 +1,4 @@
+// Exercise the original SDK include in the native sandbox smoke test.
 #include "atc_submission_v1.hpp"
 
 #include <filesystem>

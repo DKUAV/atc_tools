@@ -1,4 +1,4 @@
-#include "atc_submission_v1.hpp"
+#include "atc_submission_v1.h"
 
 #include <algorithm>
 #include <climits>

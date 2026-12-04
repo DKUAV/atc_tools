@@ -58,10 +58,8 @@ _TASKS: tuple[Task, ...] = (
     "instance_segmentation",
 )
 _SDK = Path(__file__).parent
-_HEADER = (
-    _SDK / "atc_submission_v1.hpp"
-    if (_SDK / "atc_submission_v1.hpp").is_file()
-    else _SDK.parents[1] / "include" / "atc_submission_v1.hpp"
+_INCLUDE = (
+    _SDK if (_SDK / "atc_submission_v1.h").is_file() else _SDK.parents[1] / "include"
 )
 
 
@@ -383,8 +381,8 @@ class Sandbox:
             "-x",
             "c++",
             "/work/user.cpp",
-            "/work/submission_tensor.cpp",
-            "/work/submission_runner.cpp",
+            "/work/submission_tensor.cc",
+            "/work/submission_runner.cc",
             "-o",
             "/work/program",
             "-lopencv_core",
@@ -408,9 +406,10 @@ class Sandbox:
             ],
             {
                 "/work/user.cpp": source,
-                "/work/atc_submission_v1.hpp": _HEADER,
-                "/work/submission_tensor.cpp": _SDK / "submission_tensor.cpp",
-                "/work/submission_runner.cpp": _SDK / "submission_runner.cpp",
+                "/work/atc_submission_v1.h": _INCLUDE / "atc_submission_v1.h",
+                "/work/atc_submission_v1.hpp": _INCLUDE / "atc_submission_v1.hpp",
+                "/work/submission_tensor.cc": _SDK / "submission_tensor.cc",
+                "/work/submission_runner.cc": _SDK / "submission_runner.cc",
             },
             executable,
             callback=False,

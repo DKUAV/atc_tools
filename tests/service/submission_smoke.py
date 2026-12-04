@@ -46,7 +46,7 @@ def main() -> None:
         browser.call(
             "/web/api/submission-files/source?filename=a.cc",
             201,
-            Path(__file__).with_name("submission_fixture.cpp").read_bytes(),
+            Path(__file__).with_name("submission_fixture.cc").read_bytes(),
             headers,
         )
     )

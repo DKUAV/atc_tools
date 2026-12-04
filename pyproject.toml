@@ -38,6 +38,7 @@ packages = ["src/atc_tools", "src/atc_service"]
 "scripts/quantize_model.sh" = "atc_tools/scripts/quantize_model.sh"
 "scripts/run_model.sh" = "atc_tools/scripts/run_model.sh"
 "configs" = "atc_tools/configs"
+"include/atc_submission_v1.h" = "atc_tools/atc_submission_v1.h"
 "include/atc_submission_v1.hpp" = "atc_tools/atc_submission_v1.hpp"
 
 [tool.hatch.version]
