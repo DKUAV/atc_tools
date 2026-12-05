@@ -154,7 +154,7 @@ class Submissions:
             and (
                 settings.simulate_compile
                 or (
-                    settings.ascend_device is not None
+                    settings.ascend_devices
                     and set(settings.amct_targets) == {"910B2", "310B4"}
                 )
             )

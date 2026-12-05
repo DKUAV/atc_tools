@@ -458,6 +458,7 @@ def _execute(
     store: Store,
     executor_uid: int,
     job: Row,
+    physical_device: int | None,
 ) -> None:
     """Stage one operation, execute it, and publish verified results.
 
@@ -471,6 +472,8 @@ def _execute(
         Linux identity selected for the task subprocess.
     job
         Claimed job and execution attempt.
+    physical_device
+        Host NPU ID assigned to this slot, if any.
     """
     attempt = job["attempt_id"]
     directory = settings.data_dir / "runs" / str(attempt)
@@ -564,7 +567,7 @@ def _execute(
                         dataset / (asset_id + suffix),
                     )
         use_npu = job["lane"] == "device" and not job["simulated"]
-        if use_npu and settings.ascend_device is None:
+        if use_npu and physical_device is None:
             raise ValueError("The 910B2 runtime device is unavailable.")
         image_id = _executor_identity(
             settings,
@@ -580,7 +583,7 @@ def _execute(
                     "preset": job["preset"],
                     "simulated": job["simulated"],
                     "workflow": workflow,
-                    "physical_device": settings.ascend_device if use_npu else None,
+                    "physical_device": physical_device if use_npu else None,
                     "phase": phase,
                     "executor_image": image_id,
                     "limit_bytes": settings.max_output_bytes,
@@ -753,10 +756,49 @@ def _execute(
     )
 
 
+def _assign_submission_work(output: Path, executor_uid: int) -> None:
+    """Grant the assigned slot access to the submission's private checkpoints.
+
+    Parameters
+    ----------
+    output
+        Service-created work directory for this revision.
+    executor_uid
+        UID and GID of the executor that will resume the submission.
+
+    Raises
+    ------
+    ValueError
+        Transferring a checkpoint would also change a hard-linked file.
+    """
+    for path in output.rglob("*"):
+        info = path.lstat()
+        if info.st_uid == executor_uid and info.st_gid == executor_uid:
+            continue
+        if S_ISREG(info.st_mode) and info.st_nlink > 1:
+            raise ValueError("Cannot transfer a hard-linked submission checkpoint.")
+        os.chown(path, executor_uid, executor_uid, follow_symlinks=False)
+    os.chown(output, executor_uid, executor_uid)
+
+
 def _execute_submission(
-    settings: Settings, store: Store, executor_uid: int, row: Row
+    settings: Settings,
+    store: Store,
+    executor_uid: int,
+    row: Row,
+    physical_device: int | None,
 ) -> None:
-    """Run a submission in the shared device slot and publish a verified archive."""
+    """Run a submission on its assigned device and publish a verified archive.
+
+    Parameters
+    ----------
+    settings, store
+        Deployment settings and persistent submission state.
+    executor_uid, row
+        Linux executor identity and claimed submission.
+    physical_device
+        Assigned host NPU ID, or None for a device-free simulation.
+    """
     from atc_service.submissions import (
         Submissions,
         publish_archive,
@@ -785,7 +827,7 @@ def _execute_submission(
             folder.mkdir(mode=0o700, exist_ok=True)
         os.chown(inputs, -1, executor_uid)
         inputs.chmod(0o750)
-        os.chown(output, executor_uid, executor_uid)
+        _assign_submission_work(output, executor_uid)
         for name, asset in submission_files(settings, row["request"]).items():
             path = inputs / name
             if not path.exists():
@@ -802,7 +844,7 @@ def _execute_submission(
                     **row["request"],
                     "operation": "submission",
                     "version": 1,
-                    "device": settings.ascend_device,
+                    "device": physical_device,
                     "sandbox_root": str(settings.submission_rootfs),
                     "sandbox_timeout": min(120, settings.timeout_seconds),
                     "limit_bytes": settings.max_output_bytes,
@@ -945,7 +987,7 @@ def _execute_submission(
 
 
 def _executor_checks(settings: Settings) -> Row:
-    """Check installed executables and the configured device.
+    """Check installed executables and the configured devices.
 
     Parameters
     ----------
@@ -962,8 +1004,11 @@ def _executor_checks(settings: Settings) -> Row:
         checks["atc"] = shutil.which("atc") is not None
         if settings.amct_targets:
             checks["amct"] = shutil.which("amct_onnx") is not None
-        if settings.ascend_device is not None:
-            checks["device"] = any(Path("/dev").glob("davinci[0-9]*"))
+        if settings.ascend_devices:
+            checks["device"] = all(
+                Path(f"/dev/davinci{device}").exists()
+                for device in settings.ascend_devices
+            )
             checks["msprof"] = shutil.which("msprof") is not None
     return checks
 
@@ -1005,7 +1050,7 @@ def _submission_sandbox_ready(settings: Settings, executor_uid: int) -> bool:
 
 
 def run_worker(settings: Settings) -> None:
-    """Run one scheduler, sharing a single physical-device slot across NPU operations.
+    """Run one scheduler with an exclusive slot for each configured NPU.
 
     Parameters
     ----------
@@ -1023,15 +1068,13 @@ def run_worker(settings: Settings) -> None:
         submissions = Submissions(store) if settings.submission_rootfs else None
         if submissions is not None:
             submissions.recover()
-        slots = (
-            ["cpu"] * settings.cpu_slots
-            + ["compile"] * settings.compile_slots
-            + ["device"]
-        )
+        slots = settings.execution_slots
         submission_enabled = submissions is not None and submissions.available()
         sandbox_configured = submission_enabled or settings.cpp_processing_enabled
-        sandbox_ready = sandbox_configured and _submission_sandbox_ready(
-            settings, 20000 + len(slots) - 1
+        sandbox_ready = sandbox_configured and all(
+            _submission_sandbox_ready(settings, 20000 + slot)
+            for slot, (lane, _) in enumerate(slots)
+            if lane == "device"
         )
         submission_ready = submission_enabled and sandbox_ready
         running: dict[int, Future[None]] = {}
@@ -1045,7 +1088,7 @@ def run_worker(settings: Settings) -> None:
                     store.record_worker_status(checks)
                     store.clear_browser_files()
                     due = monotonic() + 5
-                for slot, lane in enumerate(slots):
+                for slot, (lane, physical_device) in enumerate(slots):
                     task = running.get(slot)
                     if task is not None:
                         if not task.done():
@@ -1056,7 +1099,12 @@ def run_worker(settings: Settings) -> None:
                     if job is not None:
                         executor_uid = 0 if settings.run_as_root else 20000 + slot
                         running[slot] = pool.submit(
-                            _execute, settings, store, executor_uid, job
+                            _execute,
+                            settings,
+                            store,
+                            executor_uid,
+                            job,
+                            physical_device,
                         )
                     elif (
                         lane == "device"
@@ -1071,5 +1119,6 @@ def run_worker(settings: Settings) -> None:
                                 store,
                                 20000 + slot,
                                 submission,
+                                physical_device,
                             )
                 sleep(0.25)

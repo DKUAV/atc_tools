@@ -6,7 +6,7 @@ The laboratory runs one ARM64 application container. Its inherited entrypoint in
 
 SQLite uses WAL and per-connection foreign keys. Each state transition reserves a writer for a short transaction. A claim records the attempt and changes the job state before execution starts. The scheduler holds a local single-instance lock and finalizes interrupted attempts when the container restarts.
 
-CPU and compilation slots are independently configurable. All device operations share one slot for the assigned NPU. Each slot runs subprocesses in a separate process group under a dedicated Linux identity. The scheduler grants read access to the staged inputs and write access to the task output. Service data and published artifacts remain private. CPU and memory limits apply to the whole container. This deployment serves trusted laboratory users.
+CPU and compilation slots are independently configurable. Each configured physical NPU provides one device slot. Free slots claim device jobs and submissions from the shared backlog. Each slot runs subprocesses in a separate process group under a dedicated Linux identity. The scheduler grants read access to the staged inputs and write access to the task output. Service data and published artifacts remain private. CPU and memory limits apply to the whole container. This deployment serves trusted laboratory users.
 
 ## API and persistent records
 
@@ -31,4 +31,4 @@ Administrators provision accounts. The API uses server-side browser sessions wit
 
 The scheduler stages inputs, writes the execution request and captures a bounded log. The executor publishes progress and a result manifest in its workspace. The scheduler validates outputs and the current attempt before registering files. Cancellation drains the process group before the device slot is reused.
 
-Reserve the target NPU during profiling. The scheduler serializes service jobs and lab operators coordinate external jobs. See the [deployment guide](../../deploy/README.md) for acceptance and release procedures.
+Reserve the target NPU during profiling. The scheduler serializes service jobs on each NPU and lab operators coordinate external jobs. See the [deployment guide](../../deploy/README.md) for acceptance and release procedures.

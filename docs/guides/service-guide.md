@@ -106,7 +106,7 @@ For UI specifications, see [Web UI Requirements](../design/web-ui-requirements.m
 The application image ships with CANN pre-installed. To switch from simulation to real Ascend execution, update `lab.env`:
 
 - Set `ATC_SIMULATE_COMPILE=0` and configure `ATC_AMCT_TARGETS` with your validated INT8 targets (e.g. `310B4,910B2`).
-- Set `ATC_RUNTIME=ascend` and provide one or more comma-separated physical IDs in `ASCEND_VISIBLE_DEVICES`. Inference, on-device accuracy comparison, and `msprof` profiling use the first device.
+- Set `ATC_RUNTIME=ascend` and list the assigned physical 910B2 IDs in `ASCEND_VISIBLE_DEVICES`, separated by commas. For example, `5,3` enables two concurrent device tasks.
 - Reserve exclusive access to the target NPU during profiling windows, including SSH sessions and other containers.
 
 ### Precision, Quantization, and Profiling Behavior
@@ -116,7 +116,7 @@ The application image ships with CANN pre-installed. To switch from simulation t
 - **Accuracy comparison**: Compares against CPU ONNX reference outputs; for INT8 builds, also compares against an original-precision OM baseline on the same device.
 - **Profiling (`msprof`)**: Runs the primary OM with the shared validation dataset and archives the collected data ([CANN 8.5 Runtime Profiling](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/850/devaids/profiling/atlasprofiling_16_0011.html)). Inspect `profiling.json` inside the archive for input count, profiler wall-clock duration, and collection size; use the native `msprof` files for device-level timing.
 
-Inference, on-device accuracy comparison, and `msprof` share a single serialized device slot. The `/readyz` readiness endpoint verifies SQLite, scheduler heartbeat, and enabled toolchains.
+Inference, on-device accuracy comparison, profiling, and submission workbench jobs share the available cards. Each card runs one job at a time. Ordinary compilation and quantization use the separate `ATC_COMPILE_SLOTS` limit. The `/readyz` readiness endpoint verifies SQLite, scheduler heartbeat, and enabled toolchains.
 
 ---
 

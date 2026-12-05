@@ -26,7 +26,7 @@ class Settings:
     browser_secure_cookies: bool = True
     browser_session_seconds: int = 12 * 60 * 60
     amct_targets: tuple[str, ...] = ()
-    ascend_device: int | None = None
+    ascend_devices: tuple[int, ...] = ()
     cpu_slots: int = 2
     compile_slots: int = 1
     scratch_bytes: int = 4 * 1024**3
@@ -81,7 +81,7 @@ class Settings:
             amct_targets=tuple(
                 filter(None, os.environ.get("ATC_AMCT_TARGETS", "").split(","))
             ),
-            ascend_device=int(devices[0]) if devices else None,
+            ascend_devices=tuple(map(int, devices)),
             cpu_slots=int(os.environ.get("ATC_CPU_SLOTS", 2)),
             compile_slots=int(os.environ.get("ATC_COMPILE_SLOTS", 1)),
             max_calibration_samples=int(
@@ -111,8 +111,12 @@ class Settings:
         """
         if not set(self.amct_targets) <= {"310B4", "910B2"}:
             raise ValueError("ATC_AMCT_TARGETS may contain 310B4 and 910B2.")
-        if self.ascend_device is not None and self.ascend_device < 0:
+        if any(device < 0 for device in self.ascend_devices):
             raise ValueError("The physical NPU device ID must be nonnegative.")
+        if len(set(self.ascend_devices)) != len(self.ascend_devices):
+            raise ValueError(
+                "ASCEND_VISIBLE_DEVICES must contain distinct physical NPU IDs."
+            )
         if self.max_calibration_samples < 1:
             raise ValueError("ATC_MAX_CALIBRATION_SAMPLES must be a positive integer.")
         submission_paths = (
@@ -141,6 +145,22 @@ class Settings:
             <= 0
         ):
             raise ValueError("The service resource limits must be positive.")
+
+    @property
+    def execution_slots(self) -> list[tuple[str, int | None]]:
+        """Build the scheduler slots in Linux executor UID order.
+
+        Returns
+        -------
+        list of tuple
+            Lane and optional physical NPU ID for each slot. An unassigned
+            device slot lets simulated jobs run on hosts without an NPU.
+        """
+        return (
+            [("cpu", None)] * self.cpu_slots
+            + [("compile", None)] * self.compile_slots
+            + [("device", device) for device in self.ascend_devices or (None,)]
+        )
 
     @property
     def cpp_processing_enabled(self) -> bool:

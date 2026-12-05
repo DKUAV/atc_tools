@@ -71,7 +71,7 @@ def test_revision_lifecycle_and_archive(
     settings = Settings(
         data_dir=tmp_path / "data",
         runtime="local-test",
-        ascend_device=0,
+        ascend_devices=(0,),
         amct_targets=("910B2", "310B4"),
         submission_rootfs=tmp_path / "rootfs",
         submission_policy=policy,

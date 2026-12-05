@@ -1207,7 +1207,7 @@ def create_app(settings: Settings) -> FastAPI:
             workflow.get("primary_id") or files.get("om") or files.get("simulated_om")
         )
         baseline = files.get("baseline_om") or workflow.get("baseline_id")
-        if not row["simulated"] and settings.ascend_device is None:
+        if not row["simulated"] and not settings.ascend_devices:
             raise ResourceError(409, "The 910B2 runtime is unavailable.")
         retry = {
             **workflow,

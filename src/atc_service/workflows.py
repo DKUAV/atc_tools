@@ -245,7 +245,7 @@ def browser_presets(settings: Settings) -> list[Preset]:
     presets = []
     for target in ("310B4", "910B2"):
         checks = target == "910B2" and (
-            settings.simulate_compile or settings.ascend_device is not None
+            settings.simulate_compile or bool(settings.ascend_devices)
         )
         for precision in ("origin", "mixed_float16", "fp16", "int8"):
             if (

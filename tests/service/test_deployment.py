@@ -1,4 +1,4 @@
-"""Verify how the service selects one NPU from the deployment configuration."""
+"""Verify how the service assigns slots from the deployment configuration."""
 
 import os
 import unittest
@@ -22,21 +22,33 @@ class DeviceDeploymentTest(unittest.TestCase):
                 self.assertEqual(Settings.from_env().run_as_root, expected)
 
     def test_service_enables_checks_from_selected_device(self) -> None:
-        """Select the first device in configured order and enable 910B2 checks."""
+        """Allocate one slot per selected device and enable 910B2 checks."""
         cases = (
-            ({}, None),
-            ({"ASCEND_VISIBLE_DEVICES": ""}, None),
-            ({"ASCEND_VISIBLE_DEVICES": "0"}, 0),
-            ({"ASCEND_VISIBLE_DEVICES": "5"}, 5),
-            ({"ASCEND_VISIBLE_DEVICES": "5,3"}, 5),
-            ({"ASCEND_VISIBLE_DEVICES": "3,5"}, 3),
+            ({}, ()),
+            ({"ASCEND_VISIBLE_DEVICES": ""}, ()),
+            ({"ASCEND_VISIBLE_DEVICES": "0"}, (0,)),
+            ({"ASCEND_VISIBLE_DEVICES": "5"}, (5,)),
+            ({"ASCEND_VISIBLE_DEVICES": "5,3"}, (5, 3)),
+            ({"ASCEND_VISIBLE_DEVICES": "3,5"}, (3, 5)),
         )
-        for env, device in cases:
+        for env, devices in cases:
             with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
                 settings = Settings.from_env()
-                self.assertEqual(settings.ascend_device, device)
+                self.assertEqual(settings.ascend_devices, devices)
+                self.assertEqual(
+                    settings.execution_slots,
+                    [("cpu", None)] * 2
+                    + [("compile", None)]
+                    + [("device", device) for device in devices or (None,)],
+                )
                 checks = {p.target for p in browser_presets(settings) if p.checks}
-                self.assertEqual(checks, {"910B2"} if device is not None else set())
+                self.assertEqual(checks, {"910B2"} if devices else set())
+
+    def test_service_rejects_duplicate_physical_devices(self) -> None:
+        """Reject equivalent IDs that would assign two slots to the same card."""
+        with patch.dict(os.environ, {"ASCEND_VISIBLE_DEVICES": "0,00"}):
+            with self.assertRaisesRegex(ValueError, "distinct"):
+                Settings.from_env()
 
     def test_service_rejects_invalid_device_selections(self) -> None:
         """Report an actionable error for malformed lists and invalid IDs."""

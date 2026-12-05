@@ -106,7 +106,7 @@ PY
 应用镜像已内置 CANN。从模拟模式切换到真实昇腾环境时，按需调整 `lab.env`：
 
 - 设置 `ATC_SIMULATE_COMPILE=0`，并将 `ATC_AMCT_TARGETS` 配置为已完成验证的 INT8 目标芯片（例如 `310B4,910B2`）；
-- 如需在 910B2 上执行设备推理、精度对比和 `msprof` 性能采集，设置 `ATC_RUNTIME=ascend`，并将一个或多个以逗号分隔的物理设备 ID 填入 `ASCEND_VISIBLE_DEVICES`。三项任务均使用列表中的第一张卡。
+- 如需在 910B2 上执行设备推理、精度对比和 `msprof` 性能采集，设置 `ATC_RUNTIME=ascend`，并将分配到的物理设备 ID 填入 `ASCEND_VISIBLE_DEVICES`，以逗号分隔。例如，`5,3` 可同时执行两个设备任务。
 - 性能采集期间需为目标 NPU 预留独占窗口，避免 SSH 用户或其他容器同时占用设备。
 
 ### 精度模式、量化与性能分析说明
@@ -116,7 +116,7 @@ PY
 - **精度对比**：与 CPU ONNX 参考输出对比；对于 INT8 模型，还会额外与同设备上的原始精度 OM 基线对比。
 - **性能分析（`msprof`）**：使用共享验证集运行主 OM 并打包采集结果（[CANN 8.5 运行时 Profiling 文档](https://www.hiascend.com/doc_center/source/en/CANNCommunityEdition/850/devaids/profiling/atlasprofiling_16_0011.html)）。压缩包内的 `profiling.json` 记录了输入数量、采集耗时和体积，设备侧详细耗时请查看包内原生 `msprof` 文件。
 
-推理、设备精度对比与 `msprof` 共用一个串行化的设备槽位。`/readyz` 就绪探针会检查 SQLite、调度器心跳与已启用的工具链。
+推理、设备精度对比、性能采集和提交工作台任务共享已配置的卡，每张卡同时只运行一个任务。普通编译与量化的并发数由 `ATC_COMPILE_SLOTS` 独立控制。`/readyz` 就绪探针会检查 SQLite、调度器心跳与已启用的工具链。
 
 ---
 

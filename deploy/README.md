@@ -59,7 +59,7 @@ All environment variables supported by `compose.yaml` are listed below (items ma
 | `ATC_BROWSER_SECURE_COOKIES` | `1` | Enable HTTPS-only session cookies. Keep `1` behind an HTTPS reverse proxy; set `0` only for local loopback HTTP testing. |
 | `ATC_BROWSER_SESSION_SECONDS` | `43200` | Browser session lifetime in seconds (default 12 hours). |
 | `ATC_RUNTIME` | `ascend` | Container runtime. Set to `runc` on hosts without Ascend Docker Runtime for compilation or simulation. |
-| `ASCEND_VISIBLE_DEVICES` | *(empty)* | One physical 910B2 device ID or a comma-separated list, such as `5,3`. Tasks use the first ID. Leave empty for compilation without NPU execution. |
+| `ASCEND_VISIBLE_DEVICES` | *(empty)* | Comma-separated physical 910B2 IDs, such as `5,3`. Each distinct ID provides one device slot. Leave empty for compilation without NPU execution. |
 | `ATC_AMCT_TARGETS` | *(empty)* | Comma-separated list of validated INT8 targets (e.g. `310B4,910B2` in `lab.env.example`). |
 | `ATC_SIMULATE_COMPILE` | `0` | Set `1` to enable hardware-free simulation mode; keep `0` in production. |
 | `ATC_RUN_AS_ROOT` | `0` | Set to `1` to diagnose permissions by running Web Workbench and API tasks with container UID/GID `0`. Task executors share the root identity in this mode. |
@@ -105,7 +105,7 @@ ATC_RUNTIME=ascend
 ASCEND_VISIBLE_DEVICES=0
 ```
 
-Replace `0` with the assigned physical device ID or a comma-separated list. For `5,3`, Docker exposes both devices, and inference, accuracy comparison, and profiling run on physical device `5`. The task log reports the physical ID and its CANN device ID. Apply the configuration after active jobs finish.
+Replace `0` with the assigned physical device IDs. With `5,3`, two tasks can run concurrently, one per card. The next task uses whichever card becomes free. A submission workbench job holds its card for its entire workflow, including its ATC stages. With `ATC_COMPILE_SLOTS=1`, one ordinary compilation or quantization job can also run alongside those two tasks. Inference logs report the physical ID and its CANN device ID. Apply the configuration after active jobs finish.
 
 ```bash
 docker compose --env-file lab.env up -d --no-build --pull never --wait
@@ -117,7 +117,7 @@ Use the configured API port in the health check. Expect `checks.device` and `che
 Before running 910B2 profiling (`msprof`), observe the following isolation rules:
 
 - Reserve exclusive access to the assigned 910B2 for the capture window, excluding SSH users and workloads in other containers.
-- The internal scheduler serializes inference, device comparison, and profiling on its device slot, but external workloads must be coordinated with the lab operator.
+- The scheduler limits each card to one service task at a time. Coordinate external workloads with the lab operator.
 - If any external overlap occurs during capture, label the run as shared load and repeat the baseline on an idle device.
 - For end-to-end comparisons, avoid heavy host compilation and keep the model, inputs, warm-up count, and measurement count fixed.
 

@@ -1,4 +1,4 @@
-"""Check SQLite claims, cancellation and the single physical-device slot."""
+"""Check SQLite claims, cancellation and per-device scheduling."""
 
 import os
 import subprocess
@@ -13,7 +13,12 @@ from uuid import uuid4
 
 from atc_service.config import Settings
 from atc_service.store import FileRecord, ResourceError, Row, Store
-from atc_service.worker import _recover, _stop_group, run_worker
+from atc_service.worker import (
+    _assign_submission_work,
+    _recover,
+    _stop_group,
+    run_worker,
+)
 
 
 class SchedulingTest(unittest.TestCase):
@@ -103,13 +108,15 @@ class SchedulingTest(unittest.TestCase):
                     raise StopIteration
                 return jobs.pop(0) if lane == "device" and jobs else None
 
-            def execute(config: Settings, store: Store, slot: int, job: Row) -> None:
+            def execute(
+                config: Settings, store: Store, slot: int, job: Row, device: int | None
+            ) -> None:
                 """Hold the profiling slot across several scheduler ticks.
 
                 Parameters
                 ----------
-                config, store, slot, job
-                    Scheduler settings, queue, slot identity and claimed job.
+                config, store, slot, job, device
+                    Settings, queue, slot identity, claimed job and optional NPU.
                 """
                 history.append(job["operation"])
                 if job["operation"] == "profile_om":
@@ -144,6 +151,136 @@ class SchedulingTest(unittest.TestCase):
                 with self.assertRaises(StopIteration):
                     run_worker(settings)
             self.assertEqual(history, ["profile_om", "profile exited", "run_npu"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux service scheduler")
+    def test_two_cards_share_jobs_and_submissions(self) -> None:
+        """Keep a compile and two devices busy, then reuse the first free device."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            settings = Settings(
+                root,
+                "test",
+                ascend_devices=(5, 3),
+                compile_slots=1,
+                submission_rootfs=root,
+                submission_archive=root,
+                submission_policy=root,
+            )
+            queue = Mock(spec=Store)
+            queue.running.return_value = []
+            jobs = {"device": ["profile"], "compile": ["compile", "waiting"]}
+            started = {
+                name: Event() for name in ("profile", "compile", "first", "next")
+            }
+            release = Event()
+            release_first = Event()
+            assignments: dict[str, tuple[int, int | None]] = {}
+
+            def claim(lane: str) -> Row | None:
+                """Return the next ordinary job queued for the requested lane.
+
+                Parameters
+                ----------
+                lane
+                    Scheduler lane being polled.
+
+                Returns
+                -------
+                Row or None
+                    Next job for an available slot.
+                """
+                return {"name": jobs[lane].pop(0)} if jobs.get(lane) else None
+
+            def execute(
+                config: Settings, store: Store, uid: int, job: Row, device: int | None
+            ) -> None:
+                """Record the assigned card and hold the executor until released.
+
+                Parameters
+                ----------
+                config, store, uid, job, device
+                    Settings, queue, executor identity, claimed job and card.
+                """
+                name = job["name"]
+                assignments[name] = (uid, device)
+                started[name].set()
+                self.assertTrue((release_first if name == "first" else release).wait(5))
+
+            def tick(seconds: float) -> None:
+                """Release the second card while the other slots stay busy.
+
+                Parameters
+                ----------
+                seconds
+                    Requested scheduler poll interval.
+
+                Raises
+                ------
+                StopIteration
+                    The second submission has started on the released card.
+                """
+                if not release_first.is_set():
+                    for name in ("compile", "profile", "first"):
+                        self.assertTrue(started[name].wait(2), name)
+                    self.assertFalse(started["next"].is_set())
+                    release_first.set()
+                elif started["next"].wait(0.01):
+                    self.assertEqual(jobs["compile"], ["waiting"])
+                    release.set()
+                    raise StopIteration
+
+            queue.claim.side_effect = claim
+            with (
+                patch("atc_service.worker.Store", return_value=queue),
+                patch("atc_service.submissions.Submissions") as submissions,
+                patch(
+                    "atc_service.worker._submission_sandbox_ready", return_value=True
+                ),
+                patch("atc_service.worker._execute", side_effect=execute),
+                patch("atc_service.worker._execute_submission", side_effect=execute),
+                patch("atc_service.worker.sleep", side_effect=tick),
+            ):
+                submissions.return_value.claim.side_effect = [
+                    {"name": "first"},
+                    {"name": "next"},
+                ]
+                with self.assertRaises(StopIteration):
+                    run_worker(settings)
+            self.assertEqual(
+                assignments,
+                {
+                    "compile": (20002, None),
+                    "profile": (20003, 5),
+                    "first": (20004, 3),
+                    "next": (20004, 3),
+                },
+            )
+
+    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0, "needs chown")
+    def test_move_submission_checkpoints_to_next_slot(self) -> None:
+        """Resume private stage files under the next UID without following links."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "work"
+            stage = work / "stages" / "intake"
+            stage.mkdir(mode=0o700, parents=True)
+            program = stage / "program"
+            program.write_bytes(b"checkpoint")
+            program.chmod(0o700)
+            external = root / "external"
+            external.mkdir()
+            untouched = external / "file"
+            untouched.touch()
+            (work / "link").symlink_to(external, target_is_directory=True)
+            _assign_submission_work(work, 20003)
+            _assign_submission_work(work, 20004)
+            for path in (work, stage.parent, stage, program):
+                self.assertEqual(
+                    (path.stat().st_uid, path.stat().st_gid), (20004, 20004)
+                )
+            self.assertEqual(program.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(program.read_bytes(), b"checkpoint")
+            self.assertEqual((external.stat().st_uid, untouched.stat().st_uid), (0, 0))
 
     @unittest.skipUnless(sys.platform == "linux", "POSIX process groups")
     def test_cancel_drains_descendants(self) -> None:

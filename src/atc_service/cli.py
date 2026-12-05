@@ -61,7 +61,7 @@ def main() -> int:
     settings = Settings.from_env()
     if args.command == "serve":
         launcher = str(Path(__file__).with_name("serve.sh"))
-        os.execv("/bin/bash", ["bash", launcher])
+        os.execv("/bin/bash", ["bash", launcher, str(len(settings.execution_slots))])
     if sys.platform == "linux" and os.getuid() == 0:
         os.setgroups([])
         os.setgid(10001)
