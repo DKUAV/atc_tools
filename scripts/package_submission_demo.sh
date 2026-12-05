@@ -19,8 +19,6 @@ cp -R "$demo/src" "$demo/data" "$release/"
 cp "$demo/CMakeLists.txt" "$demo/Dockerfile" "$demo/README.md" "$demo/pack_data.sh" "$release/"
 cp "$repo/include/atc_submission_v1.h" "$repo/include/atc_submission_v2.h" "$release/sdk/include/"
 cp "$3" "$release/model.onnx"
-cp "$demo/cat.jpg" "$release/data/calibration/000001/cat.jpg"
-cp "$demo/cat.jpg" "$release/data/validation/000001/cat.jpg"
 tar -xzf "$1" -C "$release/sdk/aip"
 
 # Accept an SDK archive with its files at the root or under one release prefix
