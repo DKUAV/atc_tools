@@ -18,8 +18,9 @@ from ctypes import (
     c_void_p,
     pointer,
 )
+from dataclasses import dataclass
 from errno import ENOSYS, EPERM
-from math import prod
+from math import isfinite, prod
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from typing import BinaryIO
@@ -51,6 +52,7 @@ _DTYPES = (
     "bool",
 )
 _MAX_TENSOR = 128 * 1024**2
+_MAX_CONTEXT = 64
 _TASKS: tuple[Task, ...] = (
     "classification",
     "detection",
@@ -61,6 +63,49 @@ _SDK = Path(__file__).parent
 _INCLUDE = (
     _SDK if (_SDK / "atc_submission_v1.h").is_file() else _SDK.parents[1] / "include"
 )
+
+
+@dataclass(frozen=True)
+class PreparedInputs:
+    """Prepared V2 inputs reusable across backends.
+
+    Attributes
+    ----------
+    tensors
+        Validated host arrays by original model input name.
+    context
+        Finite per-sample values returned by the preprocessing callback.
+    """
+
+    tensors: dict[str, Array]
+    context: tuple[float, ...]
+
+
+def _read_context(source: BinaryIO) -> tuple[float, ...]:
+    """Read the bounded parameters from a V2 preprocessing response.
+
+    Parameters
+    ----------
+    source
+        Runner response positioned at the count-prefixed context.
+
+    Returns
+    -------
+    tuple[float, ...]
+        Finite parameters in callback order.
+
+    Raises
+    ------
+    ValueError
+        The context is truncated, exceeds its size limit, or is nonfinite.
+    """
+    count = _u32(source)
+    if count > _MAX_CONTEXT:
+        raise ValueError("Too many preprocessing context values.")
+    context = struct.unpack(f"<{count}d", _read(source, 8 * count))
+    if not all(map(isfinite, context)):
+        raise ValueError("Preprocessing context must contain finite values.")
+    return context
 
 
 def _read(source: BinaryIO, count: int) -> bytes:
@@ -368,9 +413,28 @@ class Sandbox:
                 raise ValueError("The submission sandbox failed its response probe.")
 
     def compile(self, source: Path, executable: Path) -> None:
-        """Build one C++ submission against the fixed V1 header inside the sandbox."""
+        """Build one submission with its fixed callback interface.
+
+        Parameters
+        ----------
+        source
+            Submitted C++ source. A staged process.cc uses the V2 interface.
+        executable
+            Path for the compiled runner.
+
+        Raises
+        ------
+        ValueError
+            Compilation failed, or the V2 SDK is absent.
+        """
         import shlex
 
+        v2 = source.name == "process.cc"
+        has_aip = (self.root / "opt/aip/lib/libaip_vision.so").is_file()
+        if v2 and not has_aip:
+            raise ValueError(
+                "process.cc requires the AIP SDK in the submission sandbox."
+            )
         args = [
             "/usr/bin/g++",
             "-std=c++17",
@@ -389,7 +453,7 @@ class Sandbox:
             "-lopencv_imgproc",
             "-lopencv_imgcodecs",
         ]
-        if (self.root / "opt/aip/lib/libaip_vision.so").is_file():
+        if has_aip:
             args.extend(
                 (
                     "-I/opt/aip/include",
@@ -398,6 +462,10 @@ class Sandbox:
                     "-laip_vision",
                 )
             )
+        headers = {}
+        if v2:
+            args.insert(1, "-DATC_PROCESS_V2")
+            headers["/work/atc_submission_v2.h"] = _INCLUDE / "atc_submission_v2.h"
         self._run(
             [
                 "/bin/sh",
@@ -410,6 +478,7 @@ class Sandbox:
                 "/work/atc_submission_v1.hpp": _INCLUDE / "atc_submission_v1.hpp",
                 "/work/submission_tensor.cc": _SDK / "submission_tensor.cc",
                 "/work/submission_runner.cc": _SDK / "submission_runner.cc",
+                **headers,
             },
             executable,
             callback=False,
@@ -424,7 +493,8 @@ class Sandbox:
         *,
         specs: list[Tensor] | None = None,
         task: Task | None = None,
-    ) -> dict[str, Array] | Result | tuple[Task, Result]:
+        context: tuple[float, ...] | None = None,
+    ) -> dict[str, Array] | PreparedInputs | Result | tuple[Task, Result]:
         """Run one callback and decode its bounded output.
 
         Parameters
@@ -439,10 +509,13 @@ class Sandbox:
             Required model inputs when running preprocessing.
         task
             Expected prediction type for postprocessing, or None to detect it.
+        context
+            None for V1, an empty tuple to start V2 preprocessing, or the saved
+            context tuple for V2 postprocessing.
 
         Returns
         -------
-        dict[str, Array] or Result or tuple[Task, Result]
+        dict[str, Array] or PreparedInputs or Result or tuple[Task, Result]
             Prepared inputs, a prediction for a known task, or a detected task
             paired with its prediction.
         """
@@ -453,6 +526,12 @@ class Sandbox:
             )
             with request.open("wb") as handle:
                 _encode(handle, tensors, specs)
+                if context is not None and specs is None:
+                    if len(context) > _MAX_CONTEXT or not all(map(isfinite, context)):
+                        raise ValueError("Invalid saved preprocessing context.")
+                    handle.write(
+                        struct.pack(f"<I{len(context)}d", len(context), *context)
+                    )
             self._run(
                 ["/work/program", mode, "/work/request", "/work/response"],
                 {"/work/program": executable, "/work/request": request},
@@ -460,6 +539,9 @@ class Sandbox:
             )
             with output.open("rb") as response:
                 if specs is not None:
+                    if context is not None:
+                        saved = _read_context(response)
+                        return PreparedInputs(_inputs(response, specs), saved)
                     return _inputs(response, specs)
                 detected, prediction = _prediction(response, task)
                 return prediction if task is not None else (detected, prediction)

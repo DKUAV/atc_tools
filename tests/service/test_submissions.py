@@ -57,8 +57,14 @@ def test_v1_database_upgrade_keeps_existing_accounts(tmp_path: Path) -> None:
     assert Submissions(store).history("existing") == []
 
 
-@pytest.mark.parametrize("split", [False, True], ids=["combined", "split"])
-def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
+@pytest.mark.parametrize(
+    ("split", "source"),
+    [(False, "algorithm.cpp"), (True, "algorithm.CC"), (True, "process.cc")],
+    ids=["combined", "split", "process-v2"],
+)
+def test_revision_lifecycle_and_archive(
+    tmp_path: Path, split: bool, source: str
+) -> None:
     """Keep inputs across logout, snapshot the policy, and publish a complete ZIP."""
     policy = tmp_path / "policy.json"
     policy.write_text('{"classification": {"threshold": 0.9}}', encoding="utf-8")
@@ -72,6 +78,11 @@ def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
         submission_archive=tmp_path / "delivery",
         submission_collectors=("collector",),
     )
+    v2 = source == "process.cc"
+    if v2:
+        sdk = tmp_path / "rootfs/opt/aip"
+        sdk.mkdir(parents=True)
+        (sdk / "sdk.sha256").write_text("a" * 64 + "\n", encoding="ascii")
     store = Store(settings)
     if split:
         store.migrate()
@@ -97,7 +108,7 @@ def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
         else ("model", "source", "dataset")
     )
     for purpose in purposes:
-        filename = "algorithm.CC" if split and purpose == "source" else INPUTS[purpose]
+        filename = source if purpose == "source" else INPUTS[purpose]
         identifier = uuid4()
         payload = INPUTS[purpose].encode()
         (assets / str(identifier)).write_bytes(payload)
@@ -129,6 +140,8 @@ def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
     with pytest.raises(ResourceError):
         service.enqueue(bob, body)
     row = service.enqueue(alice, body)
+    assert row["request"]["processing_api"] == (2 if v2 else 1)
+    assert row["request"]["aip_sdk_sha256"] == ("a" * 64 if v2 else None)
     if split:
         assert service.describe(row, alice.owner)["algorithm_version"] == "001.02"
         with pytest.raises(ResourceError, match="different inputs"):
@@ -205,8 +218,8 @@ def test_revision_lifecycle_and_archive(tmp_path: Path, split: bool) -> None:
             "models/310B4-int8.om",
         }
         for purpose in purposes:
-            filename = INPUTS[purpose]
-            assert archive.read(filename) == filename.encode()
+            filename = "process.cc" if v2 and purpose == "source" else INPUTS[purpose]
+            assert archive.read(filename) == INPUTS[purpose].encode()
         for purpose in {"dataset", "calibration", "validation"} - set(purposes):
             assert INPUTS[purpose] not in manifest["files"]
         metadata = archive.read("submission.yaml")

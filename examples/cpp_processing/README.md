@@ -1,44 +1,32 @@
-# YOLO26n C++ preprocessing and postprocessing demo
+# C++ 提交示例
 
-[简体中文](README_zh.md)
+Linux x86-64 发布包内有 YOLO26n ONNX 模型、猫图和 `src/process.cc` 里的两个回调。先跑通样例，再换成自己的模型，改两个回调和 `data/` 里的样本。示例程序接收单图像输入的模型，并显示检测结果。
 
-`algorithm.cc` implements the workbench callbacks and can be uploaded on its own. The local executable calls the same `Preprocess` and `Postprocess` around YOLO26n inference with ONNX Runtime CPU.
+## 跑通样例
 
-## Sample model and image
-
-Download Ultralytics' YOLO26n ONNX release to `examples/cpp_processing/work/yolo26n.onnx` before configuring the demo. The local `work` directory is git-ignored. The sample image is included as `cat.jpg`. [Official YOLO26n ONNX](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.onnx) · [Model license](https://www.ultralytics.com/license) · [Sample photo by Asabae2752, CC0](https://commons.wikimedia.org/wiki/File:A_photo_of_a_cat_sitting_down.jpg)
-
-## Build and run
-
-Install a C++17 compiler, CMake 3.16 or newer, OpenCV 4 with C++ development files for `core`, `imgproc`, and `imgcodecs`, and the ONNX Runtime CPU C/C++ package for your platform. Set `ONNXRUNTIME_ROOT` to the extracted package directory. For a custom OpenCV install, set `OpenCV_DIR` to the directory containing `OpenCVConfig.cmake`. [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) · [OpenCV releases](https://opencv.org/releases/)
-
-On Ubuntu or Debian (including WSL), install the build tools, OpenCV, and curl with `sudo apt install build-essential cmake libopencv-dev curl`. From the repository root, run
+解压后进入目录。在 Linux 使用 Docker，在 Windows 使用 Linux 容器模式的 Docker Desktop。
 
 ```sh
-mkdir -p examples/cpp_processing/work
-curl -fL https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.onnx -o examples/cpp_processing/work/yolo26n.onnx
-cmake -S examples/cpp_processing -B build/cpp-processing -DCMAKE_BUILD_TYPE=Release -DONNXRUNTIME_ROOT=/path/to/onnxruntime
-cmake --build build/cpp-processing --config Release
-cmake -E chdir build/cpp-processing ctest -C Release --output-on-failure
+docker build --platform linux/amd64 -t atc-submission-demo .
+docker run --rm -it --platform linux/amd64 -v "${PWD}:/demo" atc-submission-demo bash
 ```
 
-Run with the sample cat image, a supplied image, or a supplied image and model.
+进入容器后执行以下命令。
 
 ```sh
-./build/cpp-processing/atc_cpp_processing_demo
-./build/cpp-processing/atc_cpp_processing_demo path/to/image.png
-./build/cpp-processing/atc_cpp_processing_demo path/to/image.png path/to/model.onnx
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/atc_cpp_processing_demo
 ```
 
-On Windows, use MSVC and the corresponding Visual Studio generator with `-A x64` for x64 packages. CMake copies `onnxruntime.dll` next to the executable. Add the directory containing the OpenCV Release DLLs to `Path` before running CTest or the demo. The Chinese README includes the PowerShell commands. [Chinese README](README_zh.md)
+程序会打印猫的类别 ID `15`、置信度、图像像素坐标和参考结果。打开 `result.jpg` 可以看到检测框。在原生 Ubuntu 或 WSL2 的 Ubuntu 24.04 x86-64 上，也可以安装 `build-essential cmake libopencv-dev nlohmann-json3-dev` 后直接运行同样的 CMake 命令。
 
-The default run detects a cat (COCO class ID 15) with a score of about 0.85. CTest checks for that class when the sample model is present at configure time.
+## 准备提交
 
-```text
-detections=1
-class_id=15 score=0.851349 box_xyxy=[154.704, 244.314, 609.717, 534.998]
-```
+1. C++ 只改 `src/process.cc`。`Preprocess` 接收带名称的 BGR 图像和模型输入描述。用返回的上下文向量把同一样本后处理需要的数值传给 `Postprocess`。
+2. 换掉 `model.onnx`，在 `data/` 准备校准和验证样本。`sample.json` 的输入名要和 ONNX 一致。数据集版本 2 的参考框和掩膜使用输入图像坐标。参考结果从算法原有的推理流程导出。
+3. 执行 `cmake --build build --parallel`。如果要换一条样本，运行 `./build/atc_cpp_processing_demo data/validation/000002/sample.json model.onnx result.jpg`。
+4. 执行 `bash pack_data.sh`，在提交工作台上传 `src/process.cc`、`model.onnx`、`calibration.zip` 和 `validation.zip`。
 
-## Use the callbacks with a model
-
-The sample letterboxes the RGB image with padding value 114 and scales pixels to `[0, 1]` in NCHW order. Use a static, batch-one FP32 detection export with `nms=False`, which produces `output0` with shape `[1, N, 6]`. The callback keeps detections scoring at least 0.25 and reports XYXY boxes in model-input pixel coordinates. Use the same `algorithm.cc` in either workbench. [YOLO26 ONNX export](https://docs.ultralytics.com/integrations/onnx) · [C++ callback interface](../../docs/design/submission-workbench-requirements.md#c-submission-interface)
+猫图用于跑通流程。正式提交请使用各自有代表性的校准集和验证集。模型来自 Ultralytics YOLO26n。猫图由 Asabae2752 提供，采用 CC0。[模型发布页](https://github.com/ultralytics/assets/releases/tag/v8.4.0) · [模型许可](https://www.ultralytics.com/license) · [猫图来源](https://commons.wikimedia.org/wiki/File:A_photo_of_a_cat_sitting_down.jpg)

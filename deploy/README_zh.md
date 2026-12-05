@@ -195,6 +195,22 @@ docker buildx build --load --platform linux/arm64 \
   -t atc-tools-submission:tested - < deploy/Dockerfile.submission
 ```
 
+用同一个固定的 AIP checkout 导出 Linux x86-64 学生版 SDK。`aip-sdk` 目标导出动态库、头文件和许可证。提交镜像把目标架构的 SDK 安装到沙箱里的 `/opt/aip`，每次提交都会记录 AIP 修订和归档摘要。应用 wheel 提供 runner 和回调接口头文件。
+
+```bash
+docker buildx build --platform linux/amd64 --target aip-sdk \
+  -f deploy/Dockerfile.submission \
+  --build-arg AIP_REVISION="$(git -C ../vision_process_compiler rev-parse HEAD)" \
+  --build-context aip=../vision_process_compiler \
+  --output type=local,dest=dist/aip-sdk-amd64 .
+
+bash scripts/package_submission_demo.sh \
+  dist/aip-sdk-amd64/aip-sdk.tar.gz /path/to/onnxruntime-linux-x64.tar.gz \
+  /path/to/yolo26n.onnx dist/atc-demo-linux-x86_64.tar.gz
+```
+
+准备干净且已初始化子模块的 AIP 源码、Linux x86-64 ONNX Runtime CPU SDK 和示例使用的 YOLO26n ONNX，对照发布记录校验这些输入的摘要。解压最终包，用 [demo 说明](../examples/cpp_processing/README.md) 验收。
+
 在 `lab.env` 中配置 `ATC_SUBMISSION_IMAGE`、`ATC_SUBMISSION_POLICY_FILE` 和 `ATC_SUBMISSION_ARCHIVE_DIR`。收集方用 JSON 配置各任务的 FP16 一致性门槛。例如 `{"classification":{"threshold":0.98}}` 启用分类，要求 FP16 一致性达到 98%。检测和实例分割还可以配置 `match_iou`，默认 0.5。每个提交版本保留入队时的规则。替换已挂载的策略文件后重建容器。
 
 归档目录需提前创建，并允许应用服务账号（UID 10001）写入。浏览器下载按账号授权，`ATC_SUBMISSION_COLLECTORS` 用逗号分隔具有归档读取权限的现有账号。Samba 可通过服务 UID 或对应的文件 ACL 向授权客户端提供只读访问。

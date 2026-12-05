@@ -29,13 +29,13 @@ class DatasetInfo(BaseModel):
     """Identify the version, task type, and optional output class labels."""
 
     model_config = ConfigDict(extra="forbid")
-    version: Literal[1]
+    version: Literal[1, 2]
     task: Task
     classes: dict[ClassId, str] = Field(default_factory=dict)
 
 
 class Geometry(BaseModel):
-    """Describe one reference detection or instance in model-input coordinates."""
+    """Describe one reference detection or instance in the dataset's coordinates."""
 
     model_config = ConfigDict(extra="forbid")
     class_id: ClassId
@@ -211,9 +211,12 @@ class Dataset:
         return f"{prefix}/{name}"
 
     def image(self, prefix: str, name: str) -> Image:
-        """Decode the named input as an RGB image."""
+        """Decode BGR for V2 callbacks and RGB for legacy callbacks."""
         member = self.member(prefix, name)
-        return decode_rgb_image(self.read(member), member)
+        decoded = _decode_bgr_image(self.read(member), member)
+        if self.info.version == 2:
+            return decoded
+        return cast(Image, cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB))
 
     def golden(self, sample: str, expected: Expected) -> Result:
         """Load the approved task representation from validation-only inputs."""
@@ -237,7 +240,7 @@ class Dataset:
 
 
 def decode_rgb_image(data: bytes, name: str) -> Image:
-    """Decode one RGB uint8 callback input without applying EXIF orientation.
+    """Decode one packed RGB image for the legacy C++ contract.
 
     Parameters
     ----------
@@ -249,7 +252,30 @@ def decode_rgb_image(data: bytes, name: str) -> Image:
     Returns
     -------
     Image
-        Interleaved RGB image at the decoded dimensions.
+        Interleaved RGB uint8 image at the decoded dimensions.
+
+    Raises
+    ------
+    ValueError
+        The image cannot be decoded or exceeds the pixel limit.
+    """
+    return cast(Image, cv2.cvtColor(_decode_bgr_image(data, name), cv2.COLOR_BGR2RGB))
+
+
+def _decode_bgr_image(data: bytes, name: str) -> Image:
+    """Decode one BGR uint8 callback input without applying EXIF orientation.
+
+    Parameters
+    ----------
+    data
+        Encoded image bytes.
+    name
+        Image filename used in diagnostics.
+
+    Returns
+    -------
+    Image
+        Interleaved BGR image at the decoded dimensions.
 
     Raises
     ------
@@ -265,7 +291,7 @@ def decode_rgb_image(data: bytes, name: str) -> Image:
         raise ValueError(f"Invalid or oversized image {name}.") from error
     if decoded is None or decoded.shape[0] * decoded.shape[1] > 16_777_216:
         raise ValueError(f"Invalid or oversized image {name}.")
-    return cast(Image, cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB))
+    return cast(Image, decoded)
 
 
 def decode_mask(data: bytes, binary: bool) -> Mask:

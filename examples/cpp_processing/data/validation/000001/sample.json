@@ -1,0 +1,8 @@
+{
+  "inputs": {"images": "cat.jpg"},
+  "expected": {
+    "objects": [
+      {"class_id": 15, "box_xyxy": [232.0556, 246.4717, 914.5751, 682.4974]}
+    ]
+  }
+}

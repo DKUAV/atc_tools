@@ -25,7 +25,7 @@ from atc_tools.submission_data import (
     Result,
     agreement,
 )
-from atc_tools.submission_sandbox import Sandbox
+from atc_tools.submission_sandbox import PreparedInputs, Sandbox
 from atc_tools.workflow import (
     _calibrate,
     _cann_version,
@@ -165,11 +165,18 @@ def run_submission(
             request["policies"].get(dataset.info.task)
         )
         sample_names = set(tensor.name for tensor in tensors)
+        api = request.get("processing_api", 1)
+        v2 = api == 2
+        if dataset.info.version != api:
+            raise ValueError(
+                f"The submitted C++ interface requires dataset.json version {api}."
+            )
 
         def prepare(destination: Path) -> None:
             """Validate golden data and run the submitted preprocessing for each split."""
             write_snapshot(destination / "model.json", metadata)
-            sandbox.compile(inputs / "algorithm.cpp", destination / "program")
+            source = inputs / ("process.cc" if v2 else "algorithm.cpp")
+            sandbox.compile(source, destination / "program")
             for split, keys in dataset.samples.items():
                 for key in keys:
                     info = dataset.sample(split, key, sample_names)
@@ -180,12 +187,22 @@ def run_submission(
                         for name, filename in info.inputs.items()
                     }
                     output = sandbox.invoke(
-                        destination / "program", images, destination, specs=tensors
+                        destination / "program",
+                        images,
+                        destination,
+                        specs=tensors,
+                        context=() if v2 else None,
                     )
-                    if not isinstance(output, dict):
-                        raise ValueError("Preprocessing did not return tensor inputs.")
                     directory = destination / split / key
                     directory.mkdir(parents=True)
+                    if isinstance(output, PreparedInputs):
+                        if split == "validation":
+                            write_snapshot(
+                                directory / "preprocess.json", output.context
+                            )
+                        output = output.tensors
+                    if not isinstance(output, dict):
+                        raise ValueError("Preprocessing did not return tensor inputs.")
                     for index, tensor in enumerate(tensors):
                         np.save(
                             directory / f"input_{index}.npy",
@@ -211,8 +228,16 @@ def run_submission(
                 )
             for sample in validation:
                 values = rename_outputs(read_outputs(raw / sample.name), output_names)
+                context = None
+                if v2:
+                    saved = (sample / "preprocess.json").read_text(encoding="utf-8")
+                    context = tuple(json.loads(saved))
                 output = sandbox.invoke(
-                    program, values, destination, task=dataset.info.task
+                    program,
+                    values,
+                    destination,
+                    task=dataset.info.task,
+                    context=context,
                 )
                 if not isinstance(output, Result):
                     raise ValueError("Postprocessing did not return a prediction.")
@@ -302,6 +327,8 @@ def run_submission(
                     "image": request["image"],
                     "cann": _cann_version(),
                     "aip_revision": request.get("aip_revision"),
+                    "aip_sdk_sha256": request.get("aip_sdk_sha256"),
+                    "processing_api": api,
                     "sandbox_packages": (
                         toolchain.read_text(encoding="utf-8").splitlines()
                         if toolchain and toolchain.is_file()

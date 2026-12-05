@@ -757,7 +757,12 @@ def _execute_submission(
     settings: Settings, store: Store, executor_uid: int, row: Row
 ) -> None:
     """Run a submission in the shared device slot and publish a verified archive."""
-    from atc_service.submissions import Submissions, publish_archive, submission_files
+    from atc_service.submissions import (
+        Submissions,
+        publish_archive,
+        submission_files,
+        submission_sdk_digest,
+    )
 
     submissions = Submissions(store)
     directory = settings.data_dir / "runs" / f"submission-{row['id']}"
@@ -769,6 +774,10 @@ def _execute_submission(
             "aip_revision", ""
         ) != os.getenv("ATC_SUBMISSION_AIP_REVISION", ""):
             raise ValueError("The submission toolchain changed. Submit a new revision.")
+        if "aip_sdk_sha256" in row["request"] and row["request"][
+            "aip_sdk_sha256"
+        ] != submission_sdk_digest(settings):
+            raise ValueError("The submission AIP SDK changed. Submit a new revision.")
         directory.mkdir(mode=0o710, exist_ok=True)
         os.chown(directory, -1, executor_uid)
         directory.chmod(0o710)

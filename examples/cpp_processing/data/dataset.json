@@ -1,0 +1,5 @@
+{
+  "version": 2,
+  "task": "detection",
+  "classes": {"15": "cat"}
+}

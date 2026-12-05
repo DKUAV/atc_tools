@@ -9,13 +9,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && mkdir -p /work
 
 FROM submission-rootfs AS aip-build
-RUN apt-get update && apt-get install -y --no-install-recommends cmake libopencv-dev \
+ARG AIP_REVISION
+RUN apt-get update && apt-get install -y --no-install-recommends cmake make libopencv-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=aip . /build/aip
 RUN cmake -S /build/aip -B /tmp/aip -DCMAKE_BUILD_TYPE=Release \
+      -DAIP_BUILD_STATIC_VISION=OFF \
       -DCMAKE_INSTALL_PREFIX=/opt/aip -DCMAKE_INSTALL_LIBDIR=lib \
     && cmake --build /tmp/aip --parallel 2 \
-    && cmake --install /tmp/aip
+    && cmake --install /tmp/aip \
+    && install -Dm644 /build/aip/third_party/fmt/LICENSE /opt/aip/share/licenses/AscendInferenceProcess/fmt.txt \
+    && install -Dm644 /build/aip/third_party/spdlog/LICENSE /opt/aip/share/licenses/AscendInferenceProcess/spdlog.txt \
+    && printf '%s\n' "$AIP_REVISION" > /opt/aip/aip-revision \
+    && mkdir /sdk-export \
+    && tar --sort=name --mtime=@0 --owner=0 --group=0 -C /opt/aip -czf /sdk-export/aip-sdk.tar.gz . \
+    && sha256sum /sdk-export/aip-sdk.tar.gz | cut -d ' ' -f 1 > /opt/aip/sdk.sha256 \
+    && cp /opt/aip/sdk.sha256 /sdk-export/aip-sdk.sha256
+
+FROM scratch AS aip-sdk
+COPY --from=aip-build /sdk-export/ /
 
 FROM ${ATC_APP_IMAGE} AS submission-service
 ARG AIP_REVISION

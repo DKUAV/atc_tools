@@ -195,6 +195,22 @@ docker buildx build --load --platform linux/arm64 \
   -t atc-tools-submission:tested - < deploy/Dockerfile.submission
 ```
 
+Use the same pinned AIP checkout to export the student SDK for Linux x86-64. The `aip-sdk` target exports an archive of the shared libraries, headers and notices. The submission image installs the corresponding target-architecture SDK under `/opt/aip` in the sandbox. Its digest is captured alongside the AIP revision in each submission. The application wheel provides the runner and callback headers.
+
+```bash
+docker buildx build --platform linux/amd64 --target aip-sdk \
+  -f deploy/Dockerfile.submission \
+  --build-arg AIP_REVISION="$(git -C ../vision_process_compiler rev-parse HEAD)" \
+  --build-context aip=../vision_process_compiler \
+  --output type=local,dest=dist/aip-sdk-amd64 .
+
+bash scripts/package_submission_demo.sh \
+  dist/aip-sdk-amd64/aip-sdk.tar.gz /path/to/onnxruntime-linux-x64.tar.gz \
+  /path/to/yolo26n.onnx dist/atc-demo-linux-x86_64.tar.gz
+```
+
+Provide a clean AIP source tree with its submodules initialized, a matching Linux x86-64 ONNX Runtime CPU SDK, and the YOLO26n ONNX used by the demo. Verify the input archives and model against the release's recorded checksums. Test the extracted archive with the [Chinese demo instructions](../examples/cpp_processing/README.md).
+
 Set `ATC_SUBMISSION_IMAGE`, `ATC_SUBMISSION_POLICY_FILE`, and `ATC_SUBMISSION_ARCHIVE_DIR` in `lab.env`. The policy file is an operator-authored JSON object with a `threshold` between zero and one for each accepted task type. Detection and instance segmentation accept a `match_iou` value greater than zero and at most one. The default matching threshold is 0.5. For example, `{"classification":{"threshold":0.98}}` enables classification with a 98% FP16 agreement requirement. Revisions retain the policy in effect when they were queued. Recreate the container after replacing the mounted policy file.
 
 The archive directory must exist and be writable by the application service account (UID 10001). The WebUI provides account-scoped links, and `ATC_SUBMISSION_COLLECTORS` adds read access to archived deliveries for a comma-separated list of existing accounts. To share the directory through Samba, grant authorized clients read-only access through the service UID or equivalent filesystem ACLs.

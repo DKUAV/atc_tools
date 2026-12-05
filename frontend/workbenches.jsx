@@ -106,7 +106,7 @@ export function Workbenches() {
                 <legend>模型输入尺寸</legend>
                 <div id="submission-shapes" className="input-options"></div>
               </fieldset>
-              <FilePicker name="source" accept={CPP_SOURCE_ACCEPT} title="预处理/后处理 C++ 文件" help="点击选择或拖入 .cpp 或 .cc 文件" fileNameId="submission-source-name" />
+              <FilePicker name="source" accept={CPP_SOURCE_ACCEPT} title="预处理/后处理 C++ 文件" help="上传新版 process.cc，或使用旧接口的 .cpp / .cc 文件" fileNameId="submission-source-name" />
               <FilePicker name="calibration" accept=".zip" title="校准集" help="上传含 calibration/ 的 .zip，用于 INT8 量化" fileNameId="submission-calibration-name" />
               <FilePicker name="validation" accept=".zip" title="验证集" help="上传含 validation/ 和 dataset.json 的 .zip，用于 Golden 对比" fileNameId="submission-validation-name" />
             </fieldset>

@@ -13,7 +13,7 @@ Algorithm submitters upload the required files and provide the algorithm name, v
 ## Required inputs
 
 - One self-contained ONNX model with embedded weights. Show the model input names, shapes, and data types after inspection.
-- One `.cpp` or `.cc` source file implementing `Preprocess` and `Postprocess` from the [C++ submission interface](#c-submission-interface).
+- One `process.cc` source file implementing the [V2 callbacks](#c-submission-interface). Existing V1 `.cpp` and `.cc` submissions use the legacy callback and dataset contracts.
 - Separate ZIP uploads for the calibration set and the validation set.
 - The contact and identification fields, including a required algorithm version in the workbench. Store the version and contact details as text so values such as `1.2.0-rc1` or a phone number with leading zeros survive export. The service also assigns a revision number in each submission series.
 
@@ -42,7 +42,7 @@ Distinguish a failed execution or profiling step from a completed comparison tha
 
 ## Dataset and golden output
 
-The calibration ZIP contains the `calibration/` directory. The validation ZIP contains the `validation/` directory and a top-level `dataset.json`. Each set groups inputs by numeric sample ID and contains 1 to 128 samples. In `dataset.json`, set `version` to `1`, set `task` to `classification`, `detection`, `semantic_segmentation`, or `instance_segmentation`, and optionally supply a `classes` object keyed by numeric class IDs.
+The calibration ZIP contains the `calibration/` directory. The validation ZIP contains the `validation/` directory and a top-level `dataset.json`. Each set groups inputs by numeric sample ID and contains 1 to 128 samples. In `dataset.json`, set `version` to `2` for `process.cc` or `1` for legacy callbacks. Set `task` to `classification`, `detection`, `semantic_segmentation`, or `instance_segmentation`, and optionally supply a `classes` object keyed by numeric class IDs.
 
 ```text
 calibration.zip
@@ -85,6 +85,18 @@ The algorithm team supplies the golden outputs from its original inference pipel
 Reject incomplete input mappings, missing or invalid golden data, and references outside the sample directory. Enforce the expanded-size and file-count limits across both ZIPs, plus the limit on each file. Existing revisions with a combined `dataset.zip` keep their original files and can still be retried.
 
 ## C++ submission interface
+
+### V2 process.cc
+
+Implement the two functions in [`atc_submission_v2.h`](../../include/atc_submission_v2.h). The platform compiles `process.cc` as C++17 against AIP and OpenCV. The [Linux demo](../../examples/cpp_processing/README.md) runs the same source around ONNX Runtime CPU inference.
+
+- `Preprocess` receives packed BGR uint8 images in HWC order and model input specifications, keyed by their original ONNX names. Return owning AIP tensors with one entry per model input. The platform checks the name, dtype, shape, and byte size.
+- `Postprocess` receives named, read-only AIP tensor views and the per-sample values returned by `Preprocess`. The context can hold up to 64 finite numbers. The platform saves validation context in the intake checkpoint and reuses it with the same input tensors for ONNX, FP16, and INT8.
+- Return coordinates relative to the image passed to `Preprocess`, including for a tiled caller. Detection boxes use continuous XYXY pixels, and segmentation masks use that image's dimensions. Prepare golden boxes and masks in the same coordinate system.
+
+A V2 revision saves its source as `input/process.cc`. Delivery archives carry `process.cc` and record the processing interface version, AIP revision and installed SDK archive digest in the toolchain report.
+
+### V1 callbacks
 
 The public V1 header is `include/atc_submission_v1.h` in the `atc_tools` repository. The original `atc_submission_v1.hpp` include forwards to this header for existing callbacks. The uploaded source and the sandbox runner compile against the same header with C++17 and the OpenCV core, imgproc, and imgcodecs modules. Submitters may use the platform-provided `vision_process_compiler` library (AIP). The public interface uses standard C++ and OpenCV types.
 

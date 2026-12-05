@@ -104,10 +104,36 @@ def submission_files(settings: Settings, request: Row) -> dict[str, Path]:
         Canonical filenames mapped to the registered files.
     """
     return {
-        name: settings.data_dir / "assets" / request[purpose]
+        (
+            "process.cc"
+            if purpose == "source" and request.get("processing_api") == 2
+            else name
+        ): settings.data_dir / "assets" / request[purpose]
         for purpose, name in INPUTS.items()
         if request.get(purpose) is not None
     }
+
+
+def submission_sdk_digest(settings: Settings) -> str | None:
+    """Read the digest stamped into the installed submission SDK.
+
+    Parameters
+    ----------
+    settings
+        Service configuration containing the submission root filesystem.
+
+    Returns
+    -------
+    str or None
+        Archive SHA-256, or None for a root without an SDK digest.
+    """
+    root = settings.submission_rootfs
+    if root is None:
+        return None
+    try:
+        return (root / "opt/aip/sdk.sha256").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return None
 
 
 class Submissions:
@@ -161,6 +187,7 @@ class Submissions:
             "image": self.settings.runtime,
             "simulated": self.settings.simulate_compile,
             "aip_revision": os.getenv("ATC_SUBMISSION_AIP_REVISION", ""),
+            "aip_sdk_sha256": submission_sdk_digest(self.settings),
         }
         store = self.store
         with store.connect(write=True) as db:
@@ -210,6 +237,10 @@ class Submissions:
                 )
                 if Path(row["filename"]).suffix.lower() not in extensions:
                     raise ResourceError(422, f"Invalid file type for {purpose}.")
+                if purpose == "source":
+                    request["processing_api"] = (
+                        2 if Path(row["filename"]).name.lower() == "process.cc" else 1
+                    )
                 if purpose == "model" and not row["validated"]:
                     raise ResourceError(
                         409, "Run a successful ONNX inspection before submitting."

@@ -20,13 +20,18 @@ from onnx import TensorProto, helper, save
 
 from atc_tools.model.tensor_io import Array, Tensor, save_outputs
 from atc_tools.submission_data import Dataset, Object, Result, Task, agreement
-from atc_tools.submission_sandbox import Sandbox, _inputs, _prediction, _spec
+from atc_tools.submission_sandbox import (
+    Sandbox,
+    _inputs,
+    _prediction,
+    _read_context,
+    _spec,
+)
 from atc_tools.submission_workflow import run_submission
 
 
-@pytest.fixture
-def delivery(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
-    """Create a fully specified one-sample ONNX identity submission."""
+def _delivery(tmp_path: Path, version: int) -> tuple[Path, Path, dict[str, Any]]:
+    """Create an ONNX identity submission for the selected callback version."""
     inputs, work = tmp_path / "input", tmp_path / "work"
     inputs.mkdir()
     work.mkdir()
@@ -41,15 +46,38 @@ def delivery(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
         opset_imports=[helper.make_opsetid("", 17)],
     )
     save(model, inputs / "model.onnx")
-    shutil.copyfile(
-        Path(__file__).resolve().parents[1] / "service" / "submission_fixture.cc",
-        inputs / "algorithm.cpp",
-    )
+    if version == 1:
+        shutil.copyfile(
+            Path(__file__).resolve().parents[1] / "service" / "submission_fixture.cc",
+            inputs / "algorithm.cpp",
+        )
+    else:
+        (inputs / "process.cc").write_text(
+            '#include "atc_submission_v2.h"\n'
+            "#include <ascend_inference_process/vision.h>\n"
+            "namespace atc::submission::v2 {\n"
+            "PreparedInputs Preprocess(const std::vector<NamedView>& images, "
+            "const std::vector<InputSpec>& specs) {\n"
+            "  const auto* bgr = static_cast<const unsigned char*>(images.at(0).tensor.data);\n"
+            "  aip::Tensor value(specs.at(0).info);\n"
+            "  const float data[] = {0, static_cast<float>(bgr[2] == 255)};\n"
+            "  std::memcpy(value.Data(), data, sizeof(data));\n"
+            '  return {{{"pixels", std::move(value)}}, {19.5, 23}};\n'
+            "}\n"
+            "Prediction Postprocess(const std::vector<NamedView>& outputs, "
+            "const std::vector<double>& context) {\n"
+            "  const auto* scores = static_cast<const float*>(outputs.at(0).tensor.data);\n"
+            "  return Classification{(scores[1] == 1 && context == "
+            "std::vector<double>{19.5, 23}) ? 1 : 0};\n"
+            "}\n"
+            "}\n",
+            encoding="utf-8",
+        )
     ok, png = cv2.imencode(".png", np.asarray([[[0, 0, 255]]], dtype=np.uint8))
     assert ok
     with ZipFile(inputs / "dataset.zip", "w") as archive:
         archive.writestr(
-            "dataset.json", json.dumps({"version": 1, "task": "classification"})
+            "dataset.json", json.dumps({"version": version, "task": "classification"})
         )
         for split in ("calibration", "validation"):
             sample: dict[str, object] = {"inputs": {"pixels": "image.png"}}
@@ -65,11 +93,18 @@ def delivery(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
             "device": None,
             "simulated": True,
             "image": "test",
+            "processing_api": version,
             "scratch_bytes": 32 * 1024**2,
             "limit_bytes": 16 * 1024**2,
             "policies": {"classification": {"threshold": 1.0}},
         },
     )
+
+
+@pytest.fixture
+def delivery(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
+    """Provide one legacy identity submission to the regression tests."""
+    return _delivery(tmp_path, 1)
 
 
 class FixtureSandbox(Sandbox):
@@ -94,8 +129,10 @@ class FixtureSandbox(Sandbox):
         *,
         specs: list[Tensor] | None = None,
         task: Task | None = None,
+        context: tuple[float, ...] | None = None,
     ) -> dict[str, Array] | Result:
         """Implement the fixture's small RGB model with predictable results."""
+        assert context is None
         if specs is not None:
             self.preprocess += 1
             assert tensors["pixels"].tolist() == [[[255, 0, 0]]]
@@ -397,3 +434,26 @@ def test_native_sandbox(delivery: tuple[Path, Path, dict[str, Any]]) -> None:
     )
     assert isinstance(instances, Result) and instances.objects[0].mask is not None
     assert instances.objects[0].mask.tolist() == [[0, 1]]
+
+
+def test_native_process_v2(tmp_path: Path) -> None:
+    """Run V2 BGR and the same persisted context through all three backends."""
+    root = os.getenv("ATC_TEST_SUBMISSION_ROOTFS")
+    if not root:
+        pytest.skip("Set ATC_TEST_SUBMISSION_ROOTFS for the real sandbox smoke.")
+    inputs, work, request = _delivery(tmp_path, 2)
+    run_submission(inputs, work, request, Sandbox(Path(root), 60, 16 * 1024**2))
+    intake = work / "stages/intake/validation/001"
+    assert json.loads((intake / "preprocess.json").read_text()) == [19.5, 23]
+    np.testing.assert_array_equal(np.load(intake / "input_0.npy"), [[0, 1]])
+    report = json.loads((work / "stages/compare/agreement.json").read_text())
+    assert report["passed"] and set(report["means"].values()) == {1.0}
+
+
+def test_v2_context_is_bounded() -> None:
+    """Reject oversized and nonfinite numeric state from the sandbox."""
+    assert _read_context(BytesIO(struct.pack("<I2d", 2, 19.5, 23))) == (19.5, 23)
+    with pytest.raises(ValueError, match="Too many"):
+        _read_context(BytesIO(struct.pack("<I", 65)))
+    with pytest.raises(ValueError, match="finite"):
+        _read_context(BytesIO(struct.pack("<Id", 1, float("nan"))))
