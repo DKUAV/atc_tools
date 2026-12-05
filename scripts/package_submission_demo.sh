@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [[ $# -ne 4 ]]; then
-    echo "Usage: $0 AIP_SDK.tar.gz ONNXRUNTIME_SDK.tar.gz YOLO26N.onnx OUTPUT.tar.gz" >&2
+    echo "Usage: $0 AIP_SDK.tar.gz ONNXRUNTIME_CPU_SDK.tar.gz YOLO26N.onnx OUTPUT.tar.gz" >&2
     exit 2
 fi
 
@@ -51,6 +51,19 @@ for sdk_file in \
 done
 if [[ -n $(find "$release/sdk" -name '*.a' -print -quit) ]]; then
     echo "The student SDKs must contain shared libraries only." >&2
+    exit 1
+fi
+if [[ -n $(find "$release/sdk" -name 'libopencv*.so*' -print -quit) ]]; then
+    echo "Install OpenCV through the demo Dockerfile. Use SDK archives without OpenCV libraries." >&2
+    exit 1
+fi
+if [[ -n $(find "$release/sdk/onnxruntime" \( \
+    -name 'libonnxruntime_providers_cuda.so*' -o \
+    -name 'libonnxruntime_providers_tensorrt.so*' -o \
+    -name 'libonnxruntime_providers_rocm.so*' -o \
+    -name 'libonnxruntime_providers_migraphx.so*' \
+    \) -print -quit) ]]; then
+    echo "Use the Linux x64 ONNX Runtime CPU SDK for the student package." >&2
     exit 1
 fi
 

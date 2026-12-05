@@ -6,6 +6,8 @@ Linux x86-64 发布包内有 YOLO26n ONNX 模型、猫图和 `src/process.cc` �
 
 解压后进入目录。在 Linux 使用 Docker，在 Windows 使用 Linux 容器模式的 Docker Desktop。
 
+发布包自带 AIP 和 ONNX Runtime CPU SDK。Dockerfile 从 Ubuntu 软件源安装 OpenCV。
+
 ```sh
 docker build --platform linux/amd64 -t atc-submission-demo .
 docker run --rm -it --platform linux/amd64 -v "${PWD}:/demo" atc-submission-demo bash
